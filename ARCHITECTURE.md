@@ -292,7 +292,9 @@ All eight rules below are enforced **deterministically in backend code** (never 
 ## 7. ETA & Pricing Rules
 
 - **Delivery ETA:** `eta_minutes = prep_minutes + travel_minutes`, where `travel_minutes` is computed from the Haversine distance between restaurant `(lat, lng)` and the user's delivery address `(lat, lng)` (minimum travel buffer configurable; restaurant `prep_minutes` comes from the slowest item in the cart or the dish itself).
-- **Pricing:** `subtotal = sum(item.unit_price_snapshot * item.quantity)`; `delivery_fee` computed deterministically by backend config (e.g., flat or distance-tiered); `total = subtotal + delivery_fee`. All amounts are integer rupees (`INR`).
+- **Pricing:** `subtotal = sum(item.unit_price_snapshot * item.quantity)`; `delivery_fee` computed deterministically from distance-tiered `DELIVERY_FEE_TIERS`; `tax` computed on `subtotal` using configurable `TAX_RATE_PERCENT` (default `0.0`, `Decimal`, `ROUND_HALF_UP`); `total = subtotal + delivery_fee + tax`. All four amounts are stored separately as integer rupees (`INR`) on `order_confirmations` and `orders`.
+- **Confirmation storage:** Raw confirmation IDs (`conf_<CSPRNG>`) are returned **once** on `POST /api/orders/preview` and never stored, logged, or placed in URL paths; only their SHA-256 hex digest is persisted in `order_confirmations.id`.
+- **CORS & HTTP hardening:** `CORS_ALLOW_ORIGINS` is empty by default (deny-by-default cross-origin; wildcard `*` rejected in production). Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/api/*`.
 
 ---
 
@@ -304,7 +306,7 @@ All eight rules below are enforced **deterministically in backend code** (never 
 - `GET /api/addresses`, `POST /api/addresses`, `DELETE /api/addresses/{id}`
 - `GET /api/restaurants`, `GET /api/restaurants/{id}/menu`, `GET /api/dishes/search` *(internal dish-level search)*
 - `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart`
-- `POST /api/orders/preview`, `POST /api/orders/{confirmation_id}/confirm`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`
+- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`
 - `POST /api/chat`, `GET /api/conversations`
 - `GET /api/health`
 

@@ -42,3 +42,4 @@ eval/reports/*.tmp
 Thumbs.db
 .vscode/
 .idea/
+.venv312/

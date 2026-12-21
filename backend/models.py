@@ -289,6 +289,7 @@ class OrderConfirmation(Base):
         ),
         CheckConstraint("subtotal >= 0", name="ck_confirmations_subtotal"),
         CheckConstraint("delivery_fee >= 0", name="ck_confirmations_delivery_fee"),
+        CheckConstraint("tax >= 0", name="ck_confirmations_tax"),
         CheckConstraint("quoted_total >= 0", name="ck_confirmations_total"),
     )
 
@@ -314,6 +315,7 @@ class OrderConfirmation(Base):
     cart_version: Mapped[int] = mapped_column(Integer, nullable=False)
     subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
     delivery_fee: Mapped[int] = mapped_column(Integer, nullable=False)
+    tax: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     quoted_total: Mapped[int] = mapped_column(Integer, nullable=False)
     requires_reconfirmation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     user_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -342,6 +344,7 @@ class Order(Base):
         ),
         CheckConstraint("subtotal >= 0", name="ck_orders_subtotal"),
         CheckConstraint("delivery_fee >= 0", name="ck_orders_delivery_fee"),
+        CheckConstraint("tax >= 0", name="ck_orders_tax"),
         CheckConstraint("total >= 0", name="ck_orders_total"),
         UniqueConstraint("user_id", "idempotency_key", name="uq_orders_user_idempotency"),
     )
@@ -373,6 +376,7 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="placed", index=True)
     subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
     delivery_fee: Mapped[int] = mapped_column(Integer, nullable=False)
+    tax: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     total: Mapped[int] = mapped_column(Integer, nullable=False)
     prep_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     travel_minutes: Mapped[int] = mapped_column(Integer, nullable=False)

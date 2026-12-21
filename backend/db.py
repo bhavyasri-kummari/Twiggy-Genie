@@ -22,7 +22,7 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
 def create_db_engine(database_url: str, echo: bool = False) -> Engine:
     """Create a SQLAlchemy engine compatible with both SQLite and PostgreSQL."""
     is_sqlite = database_url.startswith("sqlite")
-    connect_args: dict[str, Any] = {"check_same_thread": False} if is_sqlite else {}
+    connect_args: dict[str, Any] = {"check_same_thread": False, "timeout": 15} if is_sqlite else {}
     engine = create_engine(
         database_url,
         echo=echo,

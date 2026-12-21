@@ -31,6 +31,20 @@ def _parse_bool(value: str | None, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def parse_cors_origins(raw: str | None) -> tuple[str, ...]:
+    """Parse comma-separated CORS origins; empty string yields empty tuple (deny-by-default)."""
+    if not raw:
+        return ()
+    origins: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        origin = part.strip().rstrip("/")
+        if origin and origin not in seen:
+            seen.add(origin)
+            origins.append(origin)
+    return tuple(origins)
+
+
 def parse_delivery_fee_tiers(raw: str) -> tuple[tuple[float, int], ...]:
     """Parse '3:25,7:40,12:60,inf:80' into sorted (max_km, fee_inr) tuples."""
     tiers: list[tuple[float, int]] = []
@@ -68,6 +82,9 @@ class Settings:
     # Evaluation token endpoint remains enabled without a secret key
     eval_token_enabled: bool = True
 
+    # Explicit CORS allowlist (empty = deny cross-origin by default)
+    cors_allow_origins: tuple[str, ...] = ()
+
     # Availability policy: is_open authoritative by default; open_hours opt-in
     enforce_open_hours: bool = False
 
@@ -79,6 +96,9 @@ class Settings:
     delivery_fee_tiers: tuple[tuple[float, int], ...] = field(
         default_factory=lambda: ((3.0, 25), (7.0, 40), (12.0, 60), (math.inf, 80))
     )
+
+    # Tax policy: configurable percentage applied to item subtotal (default 0.0, integer INR)
+    tax_rate_percent: float = 0.0
 
     # Haversine ETA parameters
     avg_delivery_speed_kmph: float = 20.0
@@ -93,6 +113,26 @@ class Settings:
     # Abstracted LLM provider (no key required for Milestone 1)
     llm_provider: str = "none"
     llm_model: str = ""
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.tax_rate_percent) or self.tax_rate_percent < 0.0:
+            raise ValueError(
+                f"TAX_RATE_PERCENT must be a finite non-negative number, got {self.tax_rate_percent!r}."
+            )
+        if self.jwt_expire_minutes <= 0:
+            raise ValueError("JWT_EXPIRE_MINUTES must be positive.")
+        if self.confirmation_ttl_minutes <= 0:
+            raise ValueError("CONFIRMATION_TTL_MINUTES must be positive.")
+        if self.reconfirmation_threshold_inr < 0:
+            raise ValueError("RECONFIRMATION_THRESHOLD_INR must be non-negative.")
+        if not math.isfinite(self.avg_delivery_speed_kmph) or self.avg_delivery_speed_kmph <= 0.0:
+            raise ValueError("AVG_DELIVERY_SPEED_KMPH must be finite and positive.")
+        if self.min_travel_minutes < 0:
+            raise ValueError("MIN_TRAVEL_MINUTES must be non-negative.")
+        if not math.isfinite(self.traffic_multiplier) or self.traffic_multiplier <= 0.0:
+            raise ValueError("TRAFFIC_MULTIPLIER must be finite and positive.")
+        if self.app_env.lower() == "production" and "*" in self.cors_allow_origins:
+            raise ValueError("Wildcard '*' is not permitted in CORS_ALLOW_ORIGINS in production.")
 
     @classmethod
     def from_env(cls, load_dotenv: bool = True) -> "Settings":
@@ -124,10 +164,12 @@ class Settings:
             jwt_algorithm=os.environ.get("JWT_ALGORITHM", "HS256"),
             jwt_expire_minutes=int(os.environ.get("JWT_EXPIRE_MINUTES", "60")),
             eval_token_enabled=_parse_bool(os.environ.get("EVAL_TOKEN_ENABLED"), True),
+            cors_allow_origins=parse_cors_origins(os.environ.get("CORS_ALLOW_ORIGINS")),
             enforce_open_hours=_parse_bool(os.environ.get("ENFORCE_OPEN_HOURS"), False),
             confirmation_ttl_minutes=int(os.environ.get("CONFIRMATION_TTL_MINUTES", "10")),
             reconfirmation_threshold_inr=int(os.environ.get("RECONFIRMATION_THRESHOLD_INR", "2000")),
             delivery_fee_tiers=parse_delivery_fee_tiers(tiers_raw),
+            tax_rate_percent=float(os.environ.get("TAX_RATE_PERCENT", "0.0")),
             avg_delivery_speed_kmph=float(os.environ.get("AVG_DELIVERY_SPEED_KMPH", "20.0")),
             min_travel_minutes=int(os.environ.get("MIN_TRAVEL_MINUTES", "5")),
             traffic_multiplier=float(os.environ.get("TRAFFIC_MULTIPLIER", "1.2")),

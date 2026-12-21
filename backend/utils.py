@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import time
+from decimal import ROUND_HALF_UP, Decimal
 
 from backend.config import Settings
 
@@ -28,6 +29,37 @@ def calculate_delivery_fee(distance_km: float, settings: Settings) -> int:
         if distance_km <= max_km:
             return fee
     return settings.delivery_fee_tiers[-1][1]
+
+
+def calculate_tax(taxable_amount: int, tax_rate_percent: float) -> int:
+    """Compute integer INR tax from a taxable amount and percentage rate.
+
+    Rounding policy: ROUND_HALF_UP to the nearest whole rupee (e.g. 0.5 -> 1).
+    Uses Decimal arithmetic to avoid binary floating-point rounding drift.
+    """
+    if taxable_amount < 0:
+        raise ValueError(f"taxable_amount must be non-negative, got {taxable_amount!r}.")
+    if not math.isfinite(tax_rate_percent) or tax_rate_percent < 0.0:
+        raise ValueError(f"tax_rate_percent must be a finite non-negative number, got {tax_rate_percent!r}.")
+    if taxable_amount == 0 or tax_rate_percent == 0.0:
+        return 0
+    raw_tax = (Decimal(taxable_amount) * Decimal(str(tax_rate_percent))) / Decimal("100")
+    return int(raw_tax.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def calculate_order_totals(subtotal: int, delivery_fee: int, settings: Settings) -> tuple[int, int, int, int]:
+    """Return (subtotal, delivery_fee, tax, total) in integer INR.
+
+    Tax is applied to item subtotal only (excluding delivery_fee) using
+    settings.tax_rate_percent (defaults to 0.0) and ROUND_HALF_UP rounding.
+    """
+    if subtotal < 0:
+        raise ValueError(f"subtotal must be non-negative, got {subtotal!r}.")
+    if delivery_fee < 0:
+        raise ValueError(f"delivery_fee must be non-negative, got {delivery_fee!r}.")
+    tax = calculate_tax(subtotal, settings.tax_rate_percent)
+    total = subtotal + delivery_fee + tax
+    return subtotal, delivery_fee, tax, total
 
 
 def calculate_travel_minutes(distance_km: float, settings: Settings) -> int:
