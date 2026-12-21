@@ -4,14 +4,18 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import threading
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import Response
+from starlette.routing import Route
 
 from backend.config import Settings, get_settings
 from backend.db import create_db_engine, create_session_factory, init_db
 from backend.errors import register_exception_handlers
+from backend.mcp_server import create_mcp_http_app, create_mcp_server
+from backend.mcp_tools import register_mcp_tools
 from backend.migrations import run_migrations
 from backend.routers import auth, cart, health, orders, restaurants
 from backend.security import resolve_jwt_secret
@@ -33,8 +37,29 @@ def create_app(
     resolved_settings = settings if settings is not None else get_settings()
     resolved_secret = resolve_jwt_secret(resolved_settings, explicit_secret=jwt_secret)
 
+    # Create per-app MCP server & Streamable HTTP sub-app BEFORE entering lifespan
+    # so `mcp_server.session_manager` is initialized and managed by FastAPI's
+    # single lifespan context manager (no second independent app lifecycle).
+    mcp_server = create_mcp_server(resolved_settings, jwt_secret=resolved_secret)
+    mcp_http_app = create_mcp_http_app(mcp_server, resolved_settings)
+
+    lifespan_lock = threading.Lock()
+    lifespan_state = {"depth": 0}
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with lifespan_lock:
+            is_owner = lifespan_state["depth"] == 0
+            lifespan_state["depth"] += 1
+
+        if not is_owner:
+            try:
+                yield
+            finally:
+                with lifespan_lock:
+                    lifespan_state["depth"] -= 1
+            return
+
         engine = create_db_engine(resolved_settings.database_url)
         session_factory = create_session_factory(engine)
         app.state.engine = engine
@@ -42,13 +67,15 @@ def create_app(
 
         # Safe initialization: creates missing tables without dropping existing data,
         # then runs explicit idempotent column migrations before accepting requests.
-        init_db(engine)
-        app.state.migration_result = run_migrations(engine)
-
         try:
-            yield
+            init_db(engine)
+            app.state.migration_result = run_migrations(engine)
+            async with mcp_server.session_manager.run():
+                yield
         finally:
             engine.dispose()
+            with lifespan_lock:
+                lifespan_state["depth"] -= 1
 
     app = FastAPI(
         title=resolved_settings.app_name,
@@ -62,6 +89,7 @@ def create_app(
 
     app.state.settings = resolved_settings
     app.state.jwt_secret = resolved_secret
+    app.state.mcp_server = mcp_server
 
     if resolved_settings.cors_allow_origins:
         app.add_middleware(
@@ -78,7 +106,7 @@ def create_app(
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", resolved_settings.mcp_path)):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -88,6 +116,17 @@ def create_app(
     app.include_router(restaurants.router)
     app.include_router(cart.router)
     app.include_router(orders.router)
+
+    # Register the exact 8 mandatory MCP business tools (delegating in-process
+    # to this FastAPI app with caller JWT propagation; zero direct DB access).
+    register_mcp_tools(mcp_server, app)
+
+    # Register the exact `/mcp` Streamable HTTP route (not a catch-all Mount("/"))
+    # so `POST /mcp` matches with no 307 redirect, FastAPI 404s stay JSON, and
+    # routes added after `create_app()` are never shadowed.
+    app.router.routes.append(
+        Route(resolved_settings.mcp_path, endpoint=mcp_http_app)
+    )
 
     return app
 

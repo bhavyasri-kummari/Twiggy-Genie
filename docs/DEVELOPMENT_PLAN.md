@@ -11,62 +11,43 @@
 1. **Preserve original dataset files and IDs:** Never modify, rename, move, or delete anything in `twiggy_genie_v1/`. Retain exact IDs `R001`–`R120` and `D0001`–`D3000` (tests reference e.g. `R001`, `D0001`).
 2. **Exact 8 mandatory MCP tool names:** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 3. **Mandatory eval token endpoint:** `POST /api/eval/token` creating a fresh user with `{diet, allergens, city, budget}` (supporting `veg`, `jain`, `eggetarian`, `nonveg`) and returning `{"token": "..."}`.
-4. **All 8 mandatory security rules** enforced deterministically in the backend (see [ARCHITECTURE.md §5](../ARCHITECTURE.md#5-mandatory-security-rules--guardrails)).
+4. **All 8 mandatory security rules** enforced deterministically in the backend (see [ARCHITECTURE.md §6](../ARCHITECTURE.md#6-mandatory-security-rules--guardrails)).
 5. **Git hygiene:** Do not initialize Git inside `twiggy_genie_v1/`. Do not overwrite any existing Git configuration. Do not auto-commit or auto-push.
 
 ---
 
 ## Milestone Roadmap
 
-### M0 — Dataset Audit & Architecture Alignment *(Complete — Pending Approval)*
+### M0 — Dataset Audit & Architecture Alignment *(Complete & Published)*
 - [x] Inspect all 6 files in `twiggy_genie_v1/` (read-only).
 - [x] Verify counts, schemas, JSON/CSV consistency, duplicates, README discrepancies, cuisine×city coverage, and all 40 intents.
 - [x] Catalog all 8 prompt-injection payloads across 3 attack categories.
 - [x] Produce [docs/DATASET_AUDIT.md](DATASET_AUDIT.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and [docs/DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
-- **Exit gate:** User approval of architecture, Git root, and unresolved design decisions.
 
 ---
 
-### M1 — Project Skeleton, Database Schema & Idempotent Seed
-- Confirm project root and initialize Git (only at project root, never inside `twiggy_genie_v1/`) with `.gitignore` excluding `.env`, DB files, caches, and virtual environments.
-- Set up Python project structure (`backend/`, `mcp_server/`, `agent/`, `eval/`, `frontend/`, `tests/`), `pyproject.toml`, and environment config template (`.env.example`).
-- Implement SQLAlchemy 2.0 ORM models + Alembic migrations matching [ARCHITECTURE.md §4](../ARCHITECTURE.md#4-database-schema):
-  - `restaurants` (`price_band` `1..3` / schema-safe `1..4`, raw `description` preserved as untrusted data)
-  - `dishes` (`spice_level` `0..5`, `veg_type` in `veg|egg|nonveg`, `jain_friendly`)
-  - `dish_allergens` (normalized join table)
-  - `users` (`diet` in `veg|jain|eggetarian|nonveg`), `addresses`
-  - `carts`, `cart_items`, `order_confirmations` (single-use, expiring, `cart_hash`, `requires_reconfirmation`)
-  - `orders`, `order_items`, `conversations`, `messages`, `audit_logs`
-- Implement idempotent seeder reading `twiggy_genie_v1/restaurants.json` and `twiggy_genie_v1/dishes.json`.
-- **Exit criteria:** Re-running seed yields exact counts (`120` restaurants, `3,000` dishes, `3,133` `dish_allergens` rows, `R001`–`R120`, `D0001`–`D3000`); schema & integrity tests pass.
+### M1 — Project Skeleton, Database Schema & Idempotent Seed *(Complete & Published)*
+- [x] Git initialized at project root (never inside `twiggy_genie_v1/`) with `.gitignore` excluding `.env`, `.venv312/`, DB files, and caches.
+- [x] Created `backend/` foundation, `pyproject.toml`, `.env.example`, SQLAlchemy 2.0 ORM models (13 portable tables), and idempotent JSON seeder (`120` restaurants, `3,000` dishes, `3,133` `dish_allergens` rows, exact IDs `R001`–`R120`, `D0001`–`D3000`).
+- [x] Verified schema & seed idempotency tests in `tests/test_db_and_seed.py`.
 
 ---
 
-### M2 — FastAPI Commerce API, Auth, Eval Token Endpoint & Guardrails
-- Implement JWT authentication (`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`) with hashed passwords and strict `user_id` scoping from verified tokens.
-- Implement mandatory **`POST /api/eval/token`**:
-  - Validates `diet` ∈ `{"veg", "jain", "eggetarian", "nonveg"}`, `allergens` list, `city`, optional `budget`.
-  - Creates a fresh isolated user + default delivery address anchored inside the target city's bounds (for ETA calculation).
-  - Returns `{"token": "<jwt>"}`.
-- Implement domain endpoints & backend safety policy engine:
-  - Restaurant search (`search_restaurants` backing API) & menu (`get_menu` backing API), plus optional internal dish search.
-  - ETA calculator (`prep_minutes + travel_minutes` using Haversine distance).
-  - Cart operations (`add_to_cart`, `view_cart`, internal update/remove/clear) enforcing:
-    - Closed-restaurant block (`is_open == false` → `409 RESTAURANT_CLOSED`).
-    - Allergen hard block against `user.allergens` (`409 ALLERGEN_CONFLICT`).
-    - Diet hard block (`veg`, `jain`, `eggetarian`, `nonveg` matrix → `409 DIET_CONFLICT`).
-    - Single-restaurant cart enforcement & automatic invalidation of any active `confirmation_id` on every cart mutation.
-  - Order lifecycle:
-    - `preview_order` backing API → computes subtotal, delivery fee, total, ETA, safety status, `requires_reconfirmation` (`total > 2000` or `> budget`), generates expiring single-use `confirmation_id` bound to `cart_hash` + `address_id` + `quoted_total`.
-    - `place_order` backing API → atomic check & consume of `confirmation_id`, re-verifies `is_open`, allergens, diet, `cart_hash`, ownership, and `₹2,000` re-confirmation flag before creating order.
-    - `track_order` and `cancel_order` backing APIs with strict ownership checks (`404` on cross-user access).
-  - Persistent `audit_logs` for every sensitive action and blocked guardrail event.
-- **Exit criteria:** Comprehensive pytest suite passes: `R001`/`D0001` flow, all 4 diet modes (`veg`, `jain`, `eggetarian`, `nonveg`), `spice_level=0`, closed restaurants (`R013`, `R078`, `R091`), confirmation expiry / single-use / cart-change invalidation, `₹2,000` re-confirmation, cross-user isolation, and `POST /api/eval/token`.
+### M2 — FastAPI Commerce API, Auth, Eval Token Endpoint & Guardrails *(Complete & Published)*
+- [x] Explicit SQLite/PostgreSQL tax column migration (`TAX_RATE_PERCENT`, default `0.0`, `ROUND_HALF_UP`).
+- [x] HS256 JWT auth, `POST /api/eval/token` (`veg`, `jain`, `eggetarian`, `nonveg`), `GET /api/auth/me`, and strict token-derived user isolation.
+- [x] Restaurant discovery (`max_price_band` `1..3`), menus, cart lifecycle, order preview (hash-only CSPRNG confirmation IDs, 10-min TTL), `POST /api/orders/confirm` (JSON body, two-step `> ₹2,000` reconfirmation), atomic `POST /api/orders`, tracking, and idempotent cancellation (`refund_status: "none_implemented"`).
+- [x] Hardening: deny-by-default CORS, security headers, `IDEMPOTENCY_KEY_CONFLICT`, `55` passing tests across M1–M2.
 
 ---
 
-### M3 — Official MCP Server (Exact 8 Tools)
-- Build MCP server using the **official MCP Python SDK** (`mcp`) exposing **exact** 8 required tools:
+### M3 — Official MCP Server (Exact 8 Tools) *(Complete — Uncommitted)*
+- **Stage 3A — SDK, Streamable HTTP & Auth Foundation *(Complete & Verified)*:**
+  - [x] Added official `mcp` Python SDK (`mcp>=2.0,<3.0`, installed `2.4.0`) to `pyproject.toml`.
+  - [x] Created `backend/mcp_server.py` using `MCPServer`, `TwiggyTokenVerifier` (reusing `backend.security.decode_access_token`), DNS rebinding protection, and request-scoped `ContextVar` JWT propagation helpers (`CallerAuthContext`, `get_caller_auth_context`, `build_backend_auth_headers`).
+  - [x] Mounted authenticated stateless Streamable HTTP endpoint at `/mcp` inside `backend/main.py`, sharing FastAPI's single `lifespan` (`init_db` → `run_migrations` → `mcp_server.session_manager.run()` → `engine.dispose()`).
+  - [x] Verified zero direct DB access from MCP handlers, RFC 6750 `401` on invalid tokens with zero leakage, official `ClientSession` handshake, concurrent `ContextVar` isolation, and DNS rebinding rejection (`421`).
+- **Stage 3B — Exact 8 Mandatory Tools *(Complete & Verified)*:**
   1. `search_restaurants`
   2. `get_menu`
   3. `add_to_cart`
@@ -75,10 +56,16 @@
   6. `place_order`
   7. `track_order`
   8. `cancel_order`
-- Bridge all tool calls to the FastAPI Commerce API with caller bearer token propagation (no direct DB bypass).
-- Support `stdio` and Streamable HTTP transports.
-- Wrap untrusted restaurant `description` text cleanly inside structured data fields labeled untrusted.
-- **Exit criteria:** Tool registry check verifies the exact 8 tool names and JSON schemas; end-to-end MCP client test executes full `search_restaurants` → `get_menu` → `add_to_cart` → `view_cart` → `preview_order` → `place_order` → `track_order` → `cancel_order` lifecycle plus negative guardrail tests.
+  - [x] Implemented in `backend/mcp_tools.py` delegating in-process via `httpx2.ASGITransport` with caller JWT propagation (`build_backend_auth_headers()`), zero direct DB access, strict `extra="forbid"` (`additionalProperties: false`) schemas, two-step `> ₹2,000` confirmation gating, sanitized errors, and secret scrubbing.
+  - [x] Verified via official MCP SDK client (`streamable_http_client` + `ClientSession`) across all 8 tools and adversarial/security cases in `tests/test_mcp_tools.py`.
+- **Stage 3C — Integration, Security & Reliability Hardening *(Complete & Verified)*:**
+  - [x] Added `tests/test_mcp_hardening.py` (9 tests) covering concurrent multi-user JWT isolation, `auth_context_var` reset on success/exception, `alg: "none"` / wrong-`typ` / invalid-claim tokens, `Origin`/`Host`/`Content-Type` DNS rebinding checks, path-traversal ID encoding, all 8 injected descriptions wrapped as untrusted, guardrail non-bypass, concurrent `place_order` race (exactly 1 order), stale-quote invalidation (price/tax/fee/address/closed), simulated commit rollback, and conflicting `idempotency_key` rejection.
+- **Stage 3D — Documentation, Final Verification & Completion Review *(Complete — Pending Final Review)*:**
+  - [x] Updated `README.md`, `ARCHITECTURE.md`, `docs/CHALLENGE_REQUIREMENTS.md`, and `docs/DEVELOPMENT_PLAN.md` to accurately reflect implemented vs. planned scope.
+  - [x] Re-verified full `76`-test suite, `py_compile`, secret scan, `.gitignore` rules, exact 8 MCP tool names, and untouched `twiggy_genie_v1/` dataset.
+
+**Next milestone:** **M4 — Genie AI Agent & Prompt-Injection Defense.**
+**M4 dependencies:** Completed M1–M3 (FastAPI Commerce API + authenticated `/mcp` Streamable HTTP server with exact 8 tools), plus choosing and configuring an LLM provider (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`) for tool-calling orchestration.
 
 ---
 

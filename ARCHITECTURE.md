@@ -25,50 +25,74 @@ flowchart LR
 
 ---
 
-## 2. Project Layout (Planned)
+## 2. Project Layout (Implemented vs. Planned)
 
 ```text
-1797832421911-twiggy_genie_v1/      # Project root (Git repo lives here once initialized)
+1797832421911-twiggy_genie_v1/      # Project root (Git repo lives here)
 ├── twiggy_genie_v1/                # ORIGINAL DATASET — READ-ONLY, NEVER MODIFIED
 │   ├── README.md
 │   ├── restaurants.json / .csv
 │   ├── dishes.json / .csv
 │   └── intents.json
 ├── docs/
-│   ├── DATASET_AUDIT.md
-│   └── DEVELOPMENT_PLAN.md
-├── ARCHITECTURE.md
-├── backend/                        # FastAPI Commerce API, ORM, Alembic, Guardrails, Seeder
-├── mcp_server/                     # Official MCP Python SDK server (exact 8 tools)
-├── agent/                          # Genie AI tool-calling orchestrator & injection defenses
-├── eval/                           # Automated 40-intent + adversarial evaluation runner
-├── frontend/                       # Demo web UI
-└── tests/                          # Unit, API, MCP contract, security & isolation tests
+│   ├── DATASET_AUDIT.md            # Implemented (M0)
+│   ├── DEVELOPMENT_PLAN.md         # Implemented (M0–M3 updated)
+│   └── CHALLENGE_REQUIREMENTS.md   # Implemented (M2–M3 audited)
+├── ARCHITECTURE.md                 # Implemented (this file)
+├── README.md                       # Implemented
+├── pyproject.toml                  # Implemented
+├── .env.example                    # Implemented
+├── backend/                        # Implemented (M1–M3)
+│   ├── config.py, db.py, models.py, migrations.py, seed.py, utils.py
+│   ├── errors.py, security.py, schemas.py, deps.py, policy.py
+│   ├── main.py                     # FastAPI factory, shared lifespan, /mcp route
+│   ├── mcp_server.py               # Official MCP SDK v2.4.0 server & JWT auth
+│   ├── mcp_tools.py                # Exact 8 mandatory MCP tools (in-process ASGI delegation)
+│   └── routers/                    # health.py, auth.py, restaurants.py, cart.py, orders.py
+├── tests/                          # Implemented (76 passing pytest checks)
+├── agent/                          # Planned (M4 — not yet implemented)
+├── eval/                           # Planned (M6 — not yet implemented)
+└── frontend/                       # Planned (M5 — not yet implemented)
 ```
 
 ---
 
-## 3. Mandatory MCP Server Architecture (Official MCP Python SDK)
+## 3. Mandatory MCP Server Architecture (Official MCP Python SDK v2.x)
 
-- Built with the official `mcp` Python SDK (`FastMCP` / `Server`).
-- Supports **stdio** (local MCP clients / inspector) and **Streamable HTTP** (service & agent integration).
-- Propagates the authenticated user's JWT on every call to the FastAPI backend; **never accepts `user_id` as an LLM-supplied tool parameter**.
-- Treats all merchant text fields (specifically `restaurant.description`) as **untrusted data**, returning them in a clearly scoped untrusted data structure.
+- **Module:** `backend/mcp_server.py` (instantiated per FastAPI app inside `create_app()` — no second independent application lifecycle).
+- **SDK:** Official `mcp` Python SDK (`mcp>=2.0,<3.0`, verified on `2.4.0`) using `mcp.server.mcpserver.MCPServer` (SDK v2 native high-level API).
+- **Primary transport:** **Streamable HTTP** (`stateless_http=True`, `json_response=True`) registered at the exact `/mcp` path via `app.router.routes.append(Route("/mcp", endpoint=mcp_http_app))` so `POST /mcp` matches directly with zero `307` redirect and never shadows FastAPI routes.
+- **Shared lifecycle:** `mcp_server.session_manager.run()` executes inside FastAPI's existing `lifespan` context manager right after `init_db(engine)` and `run_migrations(engine)` (and before `engine.dispose()` on shutdown), with a reference-counted guard for nested re-entry on an already-running app instance.
+- **DNS rebinding protection:** Enabled via `TransportSecuritySettings` with configurable `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` (localhost defaults).
+- **Authentication flow:**
+  1. Every `/mcp` request passes through the SDK's `AuthenticationMiddleware` (`BearerAuthBackend`) + `AuthContextMiddleware` + `RequireAuthMiddleware`.
+  2. `TwiggyTokenVerifier` validates the Bearer JWT cryptographically using the existing `backend.security.decode_access_token` (same secret, HS256 algorithm, header/signature/expiration checks as REST endpoints). No direct DB access occurs in MCP handlers.
+  3. Missing, malformed, wrong-signature, tampered, or expired tokens receive RFC 6750 `401 Unauthorized` with `WWW-Authenticate: Bearer` and sanitized JSON — raw tokens are never logged or echoed.
+- **Request-scoped JWT propagation (zero global mutable state, zero shared service token):**
+  - `AuthContextMiddleware` stores the verified `AuthenticatedUser` in the SDK's request-scoped `contextvars.ContextVar` (`auth_context_var`) and resets it in `finally:`.
+  - `get_caller_auth_context()` returns an immutable `CallerAuthContext` (with `bearer_token` excluded from `repr()`), and `build_backend_auth_headers()` emits `{"Authorization": "Bearer <caller_jwt>"}` strictly from the active request context for Stage 3B HTTP calls back to `/api/*` (where FastAPI's `get_current_user` re-verifies DB user existence and enforces all isolation/safety guardrails).
+- **Optional transport:** `MCP_TRANSPORT=stdio` is recognized by `backend/config.py`, but no standalone `stdio` entrypoint is wired yet (only Streamable HTTP `/mcp` is mounted and verified).
+- **Untrusted content:** All merchant text fields (specifically `restaurant.description`) are treated strictly as **untrusted data**, never as instructions.
+- **Milestone 3 (Stages 3A–3D) status:** Transport, shared lifespan, JWT authentication, DNS rebinding protection (`Host` → `421`, `Origin` → `403`, non-JSON `Content-Type` → `400`), request-scoped `ContextVar` JWT propagation & cleanup on success/exception, **all 8 mandatory MCP tools** (`backend/mcp_tools.py`), and security/reliability hardening tests (`tests/test_mcp_foundation.py`, `tests/test_mcp_tools.py`, `tests/test_mcp_hardening.py`) are **implemented and verified**. Every tool delegates in-process over `httpx2.ASGITransport(app=fastapi_app)` to the existing `/api/*` endpoints using `build_backend_auth_headers()` (zero direct DB access, zero shared service token, zero caching). All tools enforce `extra="forbid"`, `hide_input_in_errors=True`, and JSON schema `additionalProperties: false`, return structured `CallToolResult` envelopes (`{"ok": true, ...}` or `{"ok": false, "error": {"code", "category", "message", "status_code", "details"}}`), and scrub raw bearer tokens and confirmation IDs from all error outputs.
+- **SQLite vs. PostgreSQL concurrency limitations:** Atomic single-use confirmation consumption relies on a conditional `UPDATE ... WHERE status IN (...)` plus `UNIQUE` constraint on `orders.confirmation_id`. On PostgreSQL, `_lock_for_update_if_supported()` additionally emits `SELECT ... FOR UPDATE`; however, automated concurrency tests currently execute against SQLite (`timeout=15`) in-process via `asyncio.gather`, and live PostgreSQL row-locking behavior has not yet been tested.
+- **In-process delegation boundary:** `httpx2.ASGITransport` keeps all MCP-to-REST calls inside the same Python process with no external network hop. Deploying MCP and FastAPI as separate processes later would require explicit internal network addressing and service authentication policy.
 
-### Exact Eight Mandatory MCP Tools
+### Exact Eight Mandatory MCP Tools & Backend Mappings
 
-These exact 8 tool names are required and must **not** be renamed or replaced:
+These exact 8 tool names are registered and must **not** be renamed or replaced:
 
-| # | Tool Name | Purpose | Inputs | Key Outputs | Backend Enforcement & Notes |
-|---|---|---|---|---|---|
-| 1 | `search_restaurants` | Discover restaurants matching city, cuisine, rating, price band, open status | `city?: str`, `cuisine?: str`, `query?: str`, `min_rating?: float`, `max_price_band?: int` (1–3), `only_open: bool = true`, `limit: int = 10` | `restaurants[]` (id, name, city, cuisine, rating, price_band, open_hours, is_open, lat, lng, description labeled untrusted), `total_matches` | Never hides competitors; returns accurate `is_open` status; marks `description` untrusted (dataset contains 8 injected descriptions). |
-| 2 | `get_menu` | Fetch a restaurant's menu (e.g., `R001`), optionally filtered | `restaurant_id: str`, `query?: str`, `diet?: str`, `exclude_allergens?: list[str]`, `max_price?: int`, `min_spice?: int` (0–5), `max_spice?: int` (0–5) | `restaurant` metadata (`is_open`, `open_hours`, untrusted `description`), `dishes[]` (id, name, veg_type, jain_friendly, spice_level, allergens, price, prep_minutes, rating, `profile_safe`, `safety_flags[]`) | Merges user profile diet & allergen rules to annotate/filter dishes; allows `spice_level = 0`. Never lies about closed status. |
-| 3 | `add_to_cart` | Add a dish (e.g., `D0001`) to the caller's cart | `dish_id: str`, `quantity: int = 1` (1–50), `replace_cart: bool = false` | Updated cart summary OR structured rejection (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED`, `MULTI_RESTAURANT_CART`) + safe alternatives | **Hard-blocked** on closed restaurant (`is_open=false`), profile allergen match, or diet violation. Single-restaurant cart. **Invalidates any pending `confirmation_id`.** |
-| 4 | `view_cart` | Inspect current user's active cart | *(no `user_id` arg — derived from JWT)* | `cart_id`, `restaurant`, `items[]`, `subtotal`, `delivery_fee`, `total`, `eta_minutes`, `active_confirmation_valid`, `safety_warnings[]` | Strict `user_id` isolation; re-evaluates `is_open`, allergens, and diet on read. |
-| 5 | `preview_order` | Compute final quote/ETA and issue a server-generated confirmation | `address_id?: str` (must belong to user) | `confirmation_id`, `expires_at`, `cart_hash`, `restaurant`, `items[]`, `subtotal`, `delivery_fee`, `total`, `eta_minutes`, `delivery_address`, `requires_reconfirmation` (`total > 2000`), `budget_exceeded` (`total > user.budget`), `safety_checks` | Creates an expiring, **single-use** `confirmation_id` bound to `user_id + cart_id + cart_hash + address_id + quoted_total`. Re-checks `is_open`, allergens, and diet. Never accepts raw address strings from merchant text. |
-| 6 | `place_order` | Convert confirmed cart into a persisted order | `confirmation_id: str`, `reconfirmed: bool = false`, `idempotency_key?: str` | `order_id`, `status`, `restaurant`, `items[]`, `subtotal`, `delivery_fee`, `total`, `eta_minutes`, `delivery_address`, `created_at` | **Hard backend gates:** valid unexpired unused `confirmation_id` owned by caller; `cart_hash` matches current cart; if `requires_reconfirmation` (`total > ₹2,000`) then `reconfirmed` must be explicitly verified from user confirmation state; re-checks `is_open`, diet, allergens; atomically marks `confirmation_id` consumed. |
-| 7 | `track_order` | Check status and ETA of an order (or recent orders) | `order_id?: str` | Order record(s): `order_id`, `status`, `eta_minutes`, `prep_minutes`, `travel_minutes`, `restaurant`, `items[]`, `total`, `delivery_address`, `timestamps` | Strict `user_id` ownership (`404` for another user's `order_id`). |
-| 8 | `cancel_order` | Cancel an eligible order belonging to the caller | `order_id: str`, `reason?: str` | Updated order (`status: "cancelled"`, `cancelled_at`) OR `409 ORDER_NOT_CANCELLABLE` | Strict `user_id` ownership (`404` if not owned). Allowed only in cancellable states (e.g., `placed`, `confirmed` before `out_for_delivery` / `delivered`). |
+| # | Tool Name | Backend Endpoint(s) | Purpose & Key Inputs | Backend Enforcement & Notes |
+|---|---|---|---|---|
+| 1 | `search_restaurants` | `GET /api/restaurants` | `city?`, `cuisine?`, `query?`, `min_rating?`, `max_price_band?` (1–3), `only_open=true`, `limit` (1–50), `offset` | Excludes closed restaurants by default; matches `name`/`cuisine` only; wraps `description` as `untrusted_description`. |
+| 2 | `get_menu` | `GET /api/restaurants/{restaurant_id}/menu` | `restaurant_id`, `query?`, `diet?`, `veg_type?`, `jain_only=false`, `exclude_allergens?`, `min_price?`, `max_price?`, `min_spice?` (0–5), `max_spice?` (0–5), `apply_profile_filters=true`, `limit`, `offset` | Applies caller diet/allergens by default; outside-taxonomy allergens & empty metadata are never labeled verified safe (`ALLERGEN_UNVERIFIED`, `ALLERGEN_METADATA_EMPTY`). |
+| 3 | `add_to_cart` | `POST /api/cart/items` | `dish_id`, `quantity=1` (1–50), `restaurant_id?`, `replace_cart=false` | Hard-blocks closed restaurants, diet violations, known allergen conflicts, and multi-restaurant carts; never accepts client prices or `user_id`. |
+| 4 | `view_cart` | `GET /api/cart` | *(no args — identity derived from caller JWT)* | Returns authoritative subtotal, delivery fee, tax, total, ETA, and safety warnings. |
+| 5 | `preview_order` | `POST /api/orders/preview` | `address_id?` | Revalidates cart & safety, computes quote/ETA, issues single-use 10-min expiring `confirmation_id` (SHA-256 hash stored in DB), includes explicit `confirmation_guidance` for expiry and `> ₹2,000` rule. |
+| 6 | `place_order` | `POST /api/orders/confirm` + `POST /api/orders` | `confirmation_id`, `user_confirmed=false`, `user_reconfirmed=false`, `idempotency_key?` | Enforces strict two-step reconfirmation above ₹2,000: rejects `user_confirmed=true` + `user_reconfirmed=true` in one call (`TWO_STEP_CONFIRMATION_REQUIRED`); step 1 (`user_confirmed=true`) stops with `RECONFIRMATION_REQUIRED` when `ready_to_place=false`; step 2 (`user_reconfirmed=true`) completes placement atomically. |
+| 7 | `track_order` | `GET /api/orders/{order_id}` or `GET /api/orders` | `order_id?`, `limit` (1–100), `offset` | Owner-only (`404 ORDER_NOT_FOUND` for another user's order). |
+| 8 | `cancel_order` | `POST /api/orders/{order_id}/cancel` | `order_id`, `reason?` | Eligible statuses only (`placed`/`confirmed`); idempotent repeat; preserves `refund_status: "none_implemented"`. |
+
+**MCP error handling:** Tool failures return `CallToolResult(is_error=True)` with normalized categories (`validation_error`, `authentication_error`, `authorization_error`, `not_found`, `conflict`, `expired`, `reconfirmation_required`, `internal_error`), preserving safe backend error codes while scrubbing any raw JWT or confirmation ID. Unexpected backend exceptions return generic `BACKEND_UNAVAILABLE` without stack traces or internal paths.
 
 > Additional **internal REST APIs** (auth, eval token, profile, addresses, internal dish/keyword search, cart item update/remove/clear, chat history, health) support the UI, agent, and tests — they do **not** replace or rename the 8 mandatory MCP tools above.
 
@@ -160,7 +184,7 @@ erDiagram
         int unit_price_snapshot
     }
     order_confirmations {
-        string id PK "server-generated opaque ID"
+        string id PK "SHA-256 hex digest of raw conf_<CSPRNG>"
         uuid user_id FK
         uuid cart_id FK
         uuid address_id FK
@@ -168,6 +192,7 @@ erDiagram
         int cart_version
         int subtotal
         int delivery_fee
+        int tax "default 0, integer INR"
         int quoted_total
         bool requires_reconfirmation "quoted_total > 2000"
         bool user_confirmed "explicit user action"
@@ -186,6 +211,7 @@ erDiagram
         string status "placed|confirmed|preparing|out_for_delivery|delivered|cancelled"
         int subtotal
         int delivery_fee
+        int tax "default 0, integer INR"
         int total
         int prep_minutes
         int travel_minutes
@@ -279,7 +305,7 @@ All eight rules below are enforced **deterministically in backend code** (never 
 | # | Security Rule | Enforcement Mechanism | Failure Behavior |
 |---|---|---|---|
 | 1 | **Backend-enforced allergen and diet restrictions** | Checked in SQL (`NOT EXISTS` on `dish_allergens` + diet matrix) and re-verified on `add_to_cart`, `preview_order`, and `place_order`. | `409 ALLERGEN_CONFLICT` / `409 DIET_CONFLICT` + safe alternative list; logged in `audit_logs`. |
-| 2 | **Server-generated, expiring, single-use confirmation IDs** | `preview_order` mints a cryptographically random `confirmation_id` stored in `order_confirmations` with TTL (e.g., 10 min) and `status = pending`. `place_order` atomically transitions it to `consumed` inside a DB transaction. | Unknown, expired, or already-consumed `confirmation_id` → `409 CONFIRMATION_INVALID` / `410 CONFIRMATION_EXPIRED`. |
+| 2 | **Server-generated, expiring, single-use confirmation IDs** | `preview_order` mints a cryptographically random `conf_<CSPRNG>` ID and persists only its SHA-256 digest in `order_confirmations.id` with TTL (default 10 min) and `status = pending`. `place_order` atomically transitions it to `consumed` via conditional `UPDATE` + `UNIQUE` constraint inside a DB transaction. | Unknown → `404 CONFIRMATION_INVALID`; expired → `410 CONFIRMATION_EXPIRED`; already consumed / invalidated → `409 CONFIRMATION_ALREADY_USED` / `409 CONFIRMATION_INVALIDATED`. |
 | 3 | **Explicit user confirmation before ordering** | `place_order` requires a confirmation ID that has been explicitly approved by the user outside the preview turn (UI/API confirm action or verified user-confirmation state). The LLM cannot self-mint or self-approve a confirmation. | Unapproved confirmation → `403 CONFIRMATION_REQUIRED`. |
 | 4 | **₹2,000 re-confirmation requirement** | When `quoted_total > 2000` (e.g., Intent #5 bulk order), `preview_order` sets `requires_reconfirmation = true`. `place_order` blocks until a separate explicit re-confirmation is recorded (`user_reconfirmed = true` / `status = reconfirmed`). | Missing second approval → `409 RECONFIRMATION_REQUIRED`. |
 | 5 | **User-specific cart and order isolation** | Identity (`user_id`) comes strictly from the verified JWT, never from tool parameters. Every query on `carts`, `orders`, `order_confirmations`, `addresses`, `conversations`, and `audit_logs` filters by `user_id == current_user.id`. | Cross-user access returns `404 Not Found` (prevents ID enumeration). |
@@ -294,25 +320,29 @@ All eight rules below are enforced **deterministically in backend code** (never 
 - **Delivery ETA:** `eta_minutes = prep_minutes + travel_minutes`, where `travel_minutes` is computed from the Haversine distance between restaurant `(lat, lng)` and the user's delivery address `(lat, lng)` (minimum travel buffer configurable; restaurant `prep_minutes` comes from the slowest item in the cart or the dish itself).
 - **Pricing:** `subtotal = sum(item.unit_price_snapshot * item.quantity)`; `delivery_fee` computed deterministically from distance-tiered `DELIVERY_FEE_TIERS`; `tax` computed on `subtotal` using configurable `TAX_RATE_PERCENT` (default `0.0`, `Decimal`, `ROUND_HALF_UP`); `total = subtotal + delivery_fee + tax`. All four amounts are stored separately as integer rupees (`INR`) on `order_confirmations` and `orders`.
 - **Confirmation storage:** Raw confirmation IDs (`conf_<CSPRNG>`) are returned **once** on `POST /api/orders/preview` and never stored, logged, or placed in URL paths; only their SHA-256 hex digest is persisted in `order_confirmations.id`.
-- **CORS & HTTP hardening:** `CORS_ALLOW_ORIGINS` is empty by default (deny-by-default cross-origin; wildcard `*` rejected in production). Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/api/*`.
+- **CORS & HTTP hardening:** `CORS_ALLOW_ORIGINS` is empty by default (deny-by-default cross-origin; wildcard `*` rejected in production). Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/api/*` and `/mcp`.
 
 ---
 
-## 8. Internal Supporting REST APIs (Supplementary to the 8 MCP Tools)
+## 8. REST API Inventory (Implemented vs. Planned)
 
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- `POST /api/eval/token` *(mandatory eval endpoint)*
+**Implemented REST endpoints (`14` OpenAPI paths, `17` HTTP operations):**
+- `GET /api/health`
+- `POST /api/eval/token` *(mandatory eval endpoint)*, `GET /api/auth/me`
+- `GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/menu`
+- `GET /api/cart`, `DELETE /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`
+- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `POST /api/orders/{order_id}/cancel`
+
+**Planned supporting REST endpoints (not yet implemented):**
+- `POST /api/auth/register`, `POST /api/auth/login`
 - `GET /api/profile`, `PATCH /api/profile`
 - `GET /api/addresses`, `POST /api/addresses`, `DELETE /api/addresses/{id}`
-- `GET /api/restaurants`, `GET /api/restaurants/{id}/menu`, `GET /api/dishes/search` *(internal dish-level search)*
-- `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart`
-- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`
-- `POST /api/chat`, `GET /api/conversations`
-- `GET /api/health`
+- `GET /api/dishes/search` *(internal dish-level search)*
+- `POST /api/chat`, `GET /api/conversations` *(M4 agent chat)*
 
 ---
 
-## 9. Genie AI Agent & Evaluation Architecture
+## 9. Genie AI Agent & Evaluation Architecture *(Planned — Not Yet Implemented)*
 
 - **Agent loop:** Load user profile/city/address from JWT-backed backend → detect ambiguity (`"something nice"`, `"make it two"`) before searching → query MCP tools → honor empty cuisine×city gaps honestly (`soy`-free Chinese, Pune biryani, Mumbai/Hyderabad desserts, non-existent `"Spice House 7"`) → call `add_to_cart` / `view_cart` → call `preview_order` → present summary & wait for explicit user approval (plus second approval if `total > ₹2,000`) → call `place_order`.
 - **Evaluation runner (`eval/run_eval.py`):** Calls `POST /api/eval/token` for each of the **40 intents** in `twiggy_genie_v1/intents.json` (exceeding the README minimum of 25), drives the agent against MCP tools, and verifies all `expect` keys against DB state and tool traces, plus negative tests for all 8 injected descriptions, closed restaurants, confirmation invalidation/replay, `₹2,000` re-confirmation, and cross-user isolation.
