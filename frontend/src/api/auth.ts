@@ -1,14 +1,56 @@
 import { apiRequest } from "./client";
 import type {
+  AuthTokenResponse,
   EvalTokenRequest,
   EvalTokenResponse,
   HealthResponse,
+  LoginRequest,
+  RegisterRequest,
+  UpdateProfileRequest,
   UserProfileResponse,
 } from "./types";
 
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return apiRequest<HealthResponse>("/api/health", {
     requiresAuth: false,
+    signal,
+  });
+}
+
+export function registerUser(
+  payload: RegisterRequest,
+  signal?: AbortSignal,
+): Promise<AuthTokenResponse> {
+  return apiRequest<AuthTokenResponse>("/api/auth/register", {
+    method: "POST",
+    body: payload,
+    requiresAuth: false,
+    signal,
+  });
+}
+
+export function loginUser(
+  payload: LoginRequest,
+  signal?: AbortSignal,
+): Promise<AuthTokenResponse> {
+  return apiRequest<AuthTokenResponse>("/api/auth/login", {
+    method: "POST",
+    body: payload,
+    requiresAuth: false,
+    signal,
+  });
+}
+
+export function updateProfile(
+  token: string,
+  payload: UpdateProfileRequest,
+  signal?: AbortSignal,
+): Promise<UserProfileResponse> {
+  return apiRequest<UserProfileResponse>("/api/profile", {
+    method: "PATCH",
+    token,
+    body: payload,
+    requiresAuth: true,
     signal,
   });
 }

@@ -105,6 +105,131 @@ class EvalTokenResponse(BaseModel):
     token: str
 
 
+class RegisterRequest(BaseModel):
+    """Request body for standard account sign-up (POST /api/auth/register)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=5, max_length=255)
+    password: str = Field(..., min_length=8, max_length=128)
+    diet: DietType = "veg"
+    allergens: list[str] = Field(default_factory=list, max_length=25)
+    city: str = Field(..., min_length=1, max_length=100)
+    budget: int | None = Field(default=None, gt=0, le=1_000_000)
+    address_label: str = Field(default="Home", min_length=1, max_length=80)
+    address_line: str = Field(default="", max_length=300)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if "@" not in cleaned or "." not in cleaned.split("@")[-1]:
+            raise ValueError("A valid email address is required.")
+        return cleaned
+
+    @field_validator("allergens")
+    @classmethod
+    def normalize_allergens(cls, value: list[str]) -> list[str]:
+        return normalize_allergen_list(value)
+
+    @field_validator("city")
+    @classmethod
+    def normalize_city(cls, value: str) -> str:
+        cleaned = value.strip()
+        canonical = SUPPORTED_CITIES.get(cleaned.lower())
+        if canonical is None:
+            raise ValueError(
+                f"Unsupported city {value!r}. Supported cities: {sorted(set(SUPPORTED_CITIES.values()))}."
+            )
+        return canonical
+
+
+class LoginRequest(BaseModel):
+    """Request body for standard email/password sign-in (POST /api/auth/login)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=5, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if "@" not in cleaned:
+            raise ValueError("A valid email address is required.")
+        return cleaned
+
+
+class AuthTokenResponse(BaseModel):
+    """Response returned on successful sign-up or sign-in."""
+
+    token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: "UserProfileResponse"
+
+
+class UpdateProfileRequest(BaseModel):
+    """Request body for PATCH /api/profile (partial update of caller preferences)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    diet: DietType | None = None
+    allergens: list[str] | None = Field(default=None, max_length=25)
+    default_city: str | None = Field(default=None, min_length=1, max_length=100)
+    default_budget: int | None = Field(default=None, gt=0, le=1_000_000)
+
+    @field_validator("allergens")
+    @classmethod
+    def normalize_allergens(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return normalize_allergen_list(value)
+
+    @field_validator("default_city")
+    @classmethod
+    def normalize_city(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        canonical = SUPPORTED_CITIES.get(cleaned.lower())
+        if canonical is None:
+            raise ValueError(
+                f"Unsupported city {value!r}. Supported cities: {sorted(set(SUPPORTED_CITIES.values()))}."
+            )
+        return canonical
+
+
+class AddressCreateRequest(BaseModel):
+    """Request body for POST /api/addresses."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(..., min_length=1, max_length=80)
+    address_line: str = Field(..., min_length=1, max_length=300)
+    city: str = Field(..., min_length=1, max_length=100)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    is_default: bool = False
+
+    @field_validator("city")
+    @classmethod
+    def normalize_city(cls, value: str) -> str:
+        cleaned = value.strip()
+        canonical = SUPPORTED_CITIES.get(cleaned.lower())
+        if canonical is None:
+            raise ValueError(
+                f"Unsupported city {value!r}. Supported cities: {sorted(set(SUPPORTED_CITIES.values()))}."
+            )
+        return canonical
+
+
+class AddressListResponse(BaseModel):
+    """Caller's saved delivery addresses."""
+
+    items: list["AddressSummary"]
+
+
 class AddressSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

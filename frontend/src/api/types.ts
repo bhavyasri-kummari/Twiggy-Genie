@@ -79,6 +79,35 @@ export interface EvalTokenResponse {
   token: string;
 }
 
+export interface RegisterRequest {
+  email: string;
+  password: string;
+  diet: DietType;
+  allergens: string[];
+  city: string;
+  budget?: number | null;
+  address_label?: string;
+  address_line?: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface AuthTokenResponse {
+  token: string;
+  token_type: "bearer";
+  user: UserProfileResponse;
+}
+
+export interface UpdateProfileRequest {
+  diet?: DietType;
+  allergens?: string[];
+  default_city?: string;
+  default_budget?: number | null;
+}
+
 export interface AddressSummary {
   id: string;
   label: string;

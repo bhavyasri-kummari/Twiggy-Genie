@@ -916,6 +916,80 @@ def track_order(
     return _serialize_order(order)
 
 
+# Ordered happy-path lifecycle driven by the order-status simulator.
+# `confirmed` represents the problem statement's ACCEPTED stage while preserving
+# existing DB CHECK constraints and backward compatibility.
+SIMULATED_LIFECYCLE_ORDER: tuple[str, ...] = (
+    "placed",
+    "confirmed",
+    "preparing",
+    "out_for_delivery",
+    "delivered",
+)
+_NEXT_SIMULATED_STATUS: dict[str, str] = {
+    SIMULATED_LIFECYCLE_ORDER[i]: SIMULATED_LIFECYCLE_ORDER[i + 1]
+    for i in range(len(SIMULATED_LIFECYCLE_ORDER) - 1)
+}
+
+
+@router.post(
+    "/{order_id}/advance",
+    response_model=OrderResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+    summary="Order-status simulator: advance an owned order to its next lifecycle status",
+)
+def advance_order_status(
+    order_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderResponse:
+    """Advance an order one step: placed -> confirmed (accepted) -> preparing -> out_for_delivery -> delivered."""
+    order = _load_owned_order(db, user_id=current_user.id, order_id=order_id.strip())
+    next_status = _NEXT_SIMULATED_STATUS.get(order.status)
+    if next_status is None:
+        raise ConflictError(
+            code="ORDER_NOT_ADVANCEABLE",
+            message=f"Order in terminal status {order.status!r} cannot advance further.",
+        )
+
+    previous_status = order.status
+    update_result = db.execute(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.user_id == current_user.id,
+            Order.status == previous_status,
+        )
+        .values(status=next_status, updated_at=_utcnow())
+    )
+    if update_result.rowcount != 1:
+        db.rollback()
+        raise ConflictError(
+            code="ORDER_STATUS_CONFLICT",
+            message="Order status changed concurrently; please refresh and retry.",
+        )
+
+    _log_audit(
+        db,
+        user_id=current_user.id,
+        action="order_status_simulated",
+        outcome="allowed",
+        metadata={
+            "order_id": order.id,
+            "previous_status": previous_status,
+            "next_status": next_status,
+        },
+    )
+    db.commit()
+
+    refreshed = _load_owned_order(db, user_id=current_user.id, order_id=order.id)
+    return _serialize_order(refreshed)
+
+
 @router.get(
     "/{order_id}/refund",
     response_model=RefundSummary,

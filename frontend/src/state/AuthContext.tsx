@@ -17,9 +17,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { createEvalToken, getHealth, getMe } from "../api/auth";
+import { createEvalToken, getHealth, getMe, loginUser, registerUser, updateProfile } from "../api/auth";
 import { ApiError, setUnauthorizedHandler } from "../api/client";
-import type { EvalTokenRequest, HealthResponse, UserProfileResponse } from "../api/types";
+import type {
+  EvalTokenRequest,
+  HealthResponse,
+  LoginRequest,
+  RegisterRequest,
+  UpdateProfileRequest,
+  UserProfileResponse,
+} from "../api/types";
 
 export interface AuthContextValue {
   token: string | null;
@@ -29,6 +36,9 @@ export interface AuthContextValue {
   isLoading: boolean;
   error: ApiError | null;
   createEvalProfile: (payload: EvalTokenRequest) => Promise<void>;
+  registerAccount: (payload: RegisterRequest) => Promise<void>;
+  loginAccount: (payload: LoginRequest) => Promise<void>;
+  saveProfilePreferences: (payload: UpdateProfileRequest) => Promise<void>;
   signInWithToken: (rawToken: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
   logout: () => void;
@@ -129,6 +139,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const registerAccount = useCallback(async (payload: RegisterRequest) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const resp = await registerUser(payload);
+      setToken(resp.token);
+      setProfile(resp.user);
+    } catch (err) {
+      setToken(null);
+      setProfile(null);
+      setError(
+        err instanceof ApiError
+          ? err
+          : new ApiError("REGISTER_ERROR", "Unable to register account.", 500),
+      );
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loginAccount = useCallback(async (payload: LoginRequest) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const resp = await loginUser(payload);
+      setToken(resp.token);
+      setProfile(resp.user);
+    } catch (err) {
+      setToken(null);
+      setProfile(null);
+      setError(
+        err instanceof ApiError
+          ? err
+          : new ApiError("LOGIN_ERROR", "Unable to sign in.", 401),
+      );
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const saveProfilePreferences = useCallback(
+    async (payload: UpdateProfileRequest) => {
+      if (!token) return;
+      setIsLoading(true);
+      setError(null);
+      try {
+        const updated = await updateProfile(token, payload);
+        setProfile(updated);
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err
+            : new ApiError("PROFILE_UPDATE_ERROR", "Unable to update profile.", 500),
+        );
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [token],
+  );
+
   const refreshProfile = useCallback(async () => {
     if (!token) return;
     setIsLoading(true);
@@ -156,6 +230,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       error,
       createEvalProfile,
+      registerAccount,
+      loginAccount,
+      saveProfilePreferences,
       signInWithToken,
       refreshProfile,
       logout,
@@ -169,6 +246,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       error,
       createEvalProfile,
+      registerAccount,
+      loginAccount,
+      saveProfilePreferences,
       signInWithToken,
       refreshProfile,
       logout,

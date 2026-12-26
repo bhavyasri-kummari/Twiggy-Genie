@@ -363,6 +363,14 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         max_price: Annotated[int | None, Field(ge=0)] = None,
         min_spice: Annotated[int | None, Field(ge=0, le=5)] = None,
         max_spice: Annotated[int | None, Field(ge=0, le=5)] = None,
+        max_eta_minutes: Annotated[
+            int | None,
+            Field(
+                ge=1,
+                le=240,
+                description="Optional maximum total delivery ETA in minutes (prep + distance-based travel).",
+            ),
+        ] = None,
         apply_profile_filters: bool = True,
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
         offset: Annotated[int, Field(ge=0)] = 0,
@@ -390,6 +398,8 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
             params["min_spice"] = min_spice
         if max_spice is not None:
             params["max_spice"] = max_spice
+        if max_eta_minutes is not None:
+            params["max_eta_minutes"] = max_eta_minutes
 
         resp, err, secrets = await _call_backend(
             fastapi_app, "GET", f"/api/restaurants/{rid}/menu", params=params

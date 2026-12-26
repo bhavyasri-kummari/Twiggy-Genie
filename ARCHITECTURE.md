@@ -352,19 +352,18 @@ All eight rules below are enforced **deterministically in backend code** (never 
 
 ## 8. REST API Inventory (Implemented vs. Planned)
 
-**Implemented REST endpoints (`18` OpenAPI paths, `21` HTTP operations):**
+**Implemented REST endpoints (`24` OpenAPI paths, `28` HTTP operations):**
 - `GET /api/health`
-- `POST /api/eval/token` *(mandatory eval endpoint)*, `GET /api/auth/me`
-- `GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/menu`
+- `POST /api/eval/token` *(mandatory eval endpoint)*, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
+- `PATCH /api/profile`, `GET /api/addresses`, `POST /api/addresses`, `DELETE /api/addresses/{address_id}`
+- `GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/menu` *(supports `max_eta_minutes`)*
 - `GET /api/cart`, `DELETE /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`
-- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `GET /api/orders/{order_id}/refund`, `POST /api/orders/{order_id}/cancel`
+- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `POST /api/orders/{order_id}/advance` *(order-status simulator: `placed` → `confirmed` [accepted] → `preparing` → `out_for_delivery` → `delivered`)*, `GET /api/orders/{order_id}/refund`, `POST /api/orders/{order_id}/cancel`
 - `POST /api/chat`, `GET /api/conversations`, `GET /api/conversations/{conversation_id}` *(authenticated AI agent chat & conversation history)*
 
-**Planned supporting REST endpoints (not yet implemented):**
-- `POST /api/auth/register`, `POST /api/auth/login`
-- `GET /api/profile`, `PATCH /api/profile`
-- `GET /api/addresses`, `POST /api/addresses`, `DELETE /api/addresses/{id}`
-- `GET /api/dishes/search` *(internal dish-level search)*
+**Planned / optional endpoints (not yet implemented):**
+- `GET /api/dishes/search` *(internal cross-restaurant dish-level search)*
+- SSE/WebSocket streaming replies & live chat push *(good-to-have G1/G3)*
 
 ---
 

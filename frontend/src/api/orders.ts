@@ -84,3 +84,15 @@ export function cancelOrder(
     signal,
   });
 }
+
+export function advanceOrderStatus(
+  token: string,
+  orderId: string,
+  signal?: AbortSignal,
+): Promise<OrderResponse> {
+  return apiRequest<OrderResponse>(`/api/orders/${encodeURIComponent(orderId)}/advance`, {
+    method: "POST",
+    token,
+    signal,
+  });
+}

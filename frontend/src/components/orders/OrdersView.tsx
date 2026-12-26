@@ -9,7 +9,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ApiError } from "../../api/client";
-import { cancelOrder, listOrders, trackOrder } from "../../api/orders";
+import { advanceOrderStatus, cancelOrder, listOrders, trackOrder } from "../../api/orders";
 import type { OrderListResponse, OrderResponse, OrderStatus } from "../../api/types";
 import { useAuth } from "../../state/AuthContext";
 import { EmptyState, ErrorBanner, LoadingSpinner } from "../common/UI";
@@ -70,6 +70,7 @@ export function OrdersView({
   const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [advancing, setAdvancing] = useState(false);
   const [cancelError, setCancelError] = useState<ApiError | null>(null);
 
   const loadOrders = useCallback(
@@ -145,6 +146,25 @@ export function OrdersView({
       );
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleAdvanceStatus = async (orderId: string) => {
+    if (!token) return;
+    setAdvancing(true);
+    setDetailError(null);
+    try {
+      const updated = await advanceOrderStatus(token, orderId);
+      setSelectedOrder(updated);
+      await loadOrders();
+    } catch (err) {
+      setDetailError(
+        err instanceof ApiError
+          ? err
+          : new ApiError("ORDER_ADVANCE_ERROR", "Unable to simulate next order status.", 500),
+      );
+    } finally {
+      setAdvancing(false);
     }
   };
 
@@ -479,22 +499,36 @@ export function OrdersView({
                 </div>
               </div>
 
-              {CANCELLABLE_STATUSES.has(selectedOrder.status) ? (
+              {selectedOrder.status !== "cancelled" && selectedOrder.status !== "delivered" ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3">
                   <p className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
                     <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    Eligible cancellations issue a simulated local full refund (no real bank transfer).
+                    {CANCELLABLE_STATUSES.has(selectedOrder.status)
+                      ? "Eligible cancellations issue a simulated local full refund (no real bank transfer)."
+                      : "Order is already being fulfilled; cancellation is closed."}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCancelError(null);
-                      setCancelTargetId(selectedOrder.id);
-                    }}
-                    className="shrink-0 rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-50"
-                  >
-                    Cancel Order
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={advancing}
+                      onClick={() => void handleAdvanceStatus(selectedOrder.id)}
+                      className="shrink-0 rounded-xl border border-brand-300 bg-brand-50 px-3.5 py-2 text-xs font-bold text-brand-700 transition hover:bg-brand-100 disabled:opacity-50"
+                    >
+                      {advancing ? "Advancing..." : "Simulate Next Status"}
+                    </button>
+                    {CANCELLABLE_STATUSES.has(selectedOrder.status) ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelError(null);
+                          setCancelTargetId(selectedOrder.id);
+                        }}
+                        className="shrink-0 rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-50"
+                      >
+                        Cancel Order
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
             </div>

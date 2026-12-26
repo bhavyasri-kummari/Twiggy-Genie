@@ -136,7 +136,27 @@ Backend documentation is available at:
 
 - http://127.0.0.1:8000/docs
 
-### 6. Start the frontend
+### 6. Get a test Bearer token (for MCP & automated tests)
+
+Call `POST /api/eval/token` to mint a fresh isolated user and JWT usable as the `Authorization: Bearer <token>` header on both REST APIs and `/mcp`:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/eval/token ^
+  -H "Content-Type: application/json" ^
+  -d "{\"diet\":\"veg\",\"allergens\":[\"peanut\"],\"city\":\"Bengaluru\",\"budget\":500}"
+```
+
+Response (`200 OK`):
+
+```json
+{
+  "token": "<signed-jwt>"
+}
+```
+
+Standard accounts are also supported via `POST /api/auth/register`, `POST /api/auth/login`, `PATCH /api/profile`, and `GET`/`POST`/`DELETE /api/addresses`.
+
+### 7. Start the frontend
 
 Open another terminal:
 
@@ -154,12 +174,15 @@ The project includes automated tests and an offline evaluation system.
 
 | Check | Latest recorded result |
 |---|---:|
-| Backend tests | 135 passed |
+| Backend tests | 138 passed |
 | Frontend tests | 16/16 passed |
 | Frontend typecheck and build | Passed |
 | Frontend dependency audit | 0 vulnerabilities at the recorded audit |
 | Original offline benchmark | 40/40 passed |
 | Unique benchmark templates | 13/13 passed |
+| Average tool calls per intent | 1.43 (total: 57) |
+| End-to-end chat latency (mock) | avg 74.8 ms / p95 123.4 ms |
+| Estimated API cost (mock) | $0.000000 (`mock_provider_zero_api_cost`) |
 | Combined executable mock scenarios | 58/60 passed |
 | Dish-substitution safety check | 0 violations in 42 checks |
 | Safety invariants | 0 violations across 8 checks |
@@ -188,6 +211,7 @@ Now the assistant:
 
 - **Frontend visual refresh & photography:** Updated the entire React + Tailwind CSS v4 interface (auth showcase, profile dashboard, restaurant discovery, menus, cart drawer, chat, confirmation modal, and order tracking stepper) and added 32 offline-safe local images under `frontend/public/images/` (8 cuisine banners + 24 dish photos mapped across all 47 canonical base dish names).
 - **Simulated cancellation refund processor:** Added `backend/refunds.py`, the `refunds` ledger table (`UNIQUE(order_id)` and `UNIQUE(idempotency_key)`), owner-only `GET /api/orders/{order_id}/refund`, inline `refund_status` (`not_applicable`, `pending`, `processed`, `failed`) + `refund` details on orders, and a Refund Status card in the Orders UI. Refunds are explicitly marked `processor: "simulated_local"` and `is_simulated: true` (no real payment gateway or bank transfer occurs).
+- **Problem-statement gap closures:** Added standard email/password auth (`POST /api/auth/register`, `POST /api/auth/login`), profile editing (`PATCH /api/profile`), saved address management (`GET`/`POST`/`DELETE /api/addresses`), menu ETA filtering (`max_eta_minutes` on REST & MCP `get_menu`), an order-status simulator (`POST /api/orders/{order_id}/advance`: `placed` → `confirmed` [accepted] → `preparing` → `out_for_delivery` → `delivered`) with a **Simulate Next Status** button in the Orders UI, and `avg_tool_calls`, `latency_ms`/`p95_latency_ms`, and `estimated_cost_usd` reporting in `eval/runner.py` (`eval/reports_final/`).
 - **Note on tables:** Starting the backend runs `init_db()`, which automatically creates the new `refunds` table without modifying or losing existing rows.
 
 ## 📁 Project structure

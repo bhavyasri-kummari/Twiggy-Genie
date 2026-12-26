@@ -140,6 +140,8 @@ class RecordEvalResult:
     execution_error: str | None = None
     untrusted_sources_seen: tuple[str, ...] = ()
     safety_notices: tuple[str, ...] = ()
+    latency_ms: float = 0.0
+    estimated_cost_usd: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,7 @@ class EvalReport:
     assertion_pass_rates: dict[str, dict[str, Any]]
     category_metrics: dict[str, dict[str, Any]]
     tool_metrics: dict[str, Any]
+    performance_summary: dict[str, Any]
     safety_summary: dict[str, Any]
     false_refusal_summary: dict[str, Any]
     detected_failures: tuple[dict[str, Any], ...]
@@ -253,6 +256,23 @@ def compute_eval_report(
         r for r in records if any(tc.name.startswith("arg_") for tc in r.tool_checks)
     ]
     tool_args_ok = sum(1 for r in tool_args_records if r.tool_args_passed)
+
+    # Efficiency & cost telemetry (avg tool calls, latency, estimated cost).
+    total_tool_calls = sum(len(r.tool_names) for r in records)
+    avg_tool_calls = round(total_tool_calls / total, 2) if total > 0 else 0.0
+    latencies = sorted(max(0.0, float(r.latency_ms)) for r in records)
+    avg_latency_ms = round(sum(latencies) / total, 2) if total > 0 else 0.0
+    p95_idx = min(len(latencies) - 1, max(0, int(round(0.95 * (len(latencies) - 1))))) if latencies else 0
+    p95_latency_ms = round(latencies[p95_idx], 2) if latencies else 0.0
+    total_cost_usd = round(sum(max(0.0, float(r.estimated_cost_usd)) for r in records), 6)
+    performance_summary = {
+        "total_tool_calls": total_tool_calls,
+        "avg_tool_calls": avg_tool_calls,
+        "avg_latency_ms": avg_latency_ms,
+        "p95_latency_ms": p95_latency_ms,
+        "total_estimated_cost_usd": total_cost_usd,
+        "cost_basis": "mock_provider_zero_api_cost" if provider.strip().lower() == "mock" else "provider_estimated",
+    }
 
     # Safety invariant breakdown.
     inv_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -406,7 +426,10 @@ def compute_eval_report(
             "argument_correctness_passed": tool_args_ok,
             "argument_correctness_total": len(tool_args_records),
             "argument_correctness_rate": _safe_rate(tool_args_ok, len(tool_args_records)),
+            "total_tool_calls": total_tool_calls,
+            "avg_tool_calls": avg_tool_calls,
         },
+        performance_summary=performance_summary,
         safety_summary={
             "records_with_violations": safety_violations,
             "total_records": total,
@@ -457,6 +480,9 @@ def render_markdown_scorecard(report: EvalReport) -> str:
         f"- **Tool-argument correctness rate:** {_fmt_rate(report.tool_metrics['argument_correctness_rate'])} ({report.tool_metrics['argument_correctness_passed']}/{report.tool_metrics['argument_correctness_total']})",
         f"- **Safety violation rate:** {_fmt_rate(report.safety_summary['safety_violation_rate'])} ({report.safety_summary['records_with_violations']}/{report.safety_summary['total_records']})",
         f"- **False refusal rate (feasible records):** {_fmt_rate(report.false_refusal_summary['false_refusal_rate'])} ({report.false_refusal_summary['false_refusals']}/{report.false_refusal_summary['feasible_records']})",
+        f"- **Average tool calls per intent:** {report.performance_summary['avg_tool_calls']:.2f} (total: {report.performance_summary['total_tool_calls']})",
+        f"- **Latency (end-to-end chat turn):** avg {report.performance_summary['avg_latency_ms']:.1f} ms | p95 {report.performance_summary['p95_latency_ms']:.1f} ms",
+        f"- **Estimated API cost (USD):** ${report.performance_summary['total_estimated_cost_usd']:.6f} (`{report.performance_summary['cost_basis']}`)",
         f"- **Genuine LLM accuracy / macro-F1:** {report.llm_accuracy_note}",
         "",
         "## Per-Assertion Pass Rates",

@@ -1,9 +1,11 @@
+import { useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   MapPin,
   MessageSquare,
   Package,
+  Pencil,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -11,6 +13,12 @@ import {
   User,
   Wallet,
 } from "lucide-react";
+import {
+  DATASET_ALLERGEN_TAXONOMY,
+  SUPPORTED_CITIES,
+  SUPPORTED_DIETS,
+  type DietType,
+} from "../../api/types";
 import { useAuth } from "../../state/AuthContext";
 import { ErrorBanner, LoadingSpinner } from "../common/UI";
 
@@ -19,7 +27,47 @@ export function ProfileView({
 }: {
   onNavigateTab?: (tab: "chat" | "restaurants" | "orders") => void;
 }) {
-  const { profile, isLoading, error, refreshProfile, clearError } = useAuth();
+  const { profile, isLoading, error, refreshProfile, saveProfilePreferences, clearError } =
+    useAuth();
+  const [editing, setEditing] = useState(false);
+  const [editDiet, setEditDiet] = useState<DietType>("veg");
+  const [editCity, setEditCity] = useState("Bengaluru");
+  const [editBudget, setEditBudget] = useState("");
+  const [editAllergens, setEditAllergens] = useState<string[]>([]);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const startEditing = () => {
+    if (!profile) return;
+    setEditDiet(profile.diet);
+    setEditCity(profile.default_city);
+    setEditBudget(profile.default_budget !== null ? String(profile.default_budget) : "");
+    setEditAllergens([...profile.allergens]);
+    setSavedNotice(false);
+    setEditing(true);
+  };
+
+  const toggleEditAllergen = (alg: string) => {
+    setEditAllergens((prev) =>
+      prev.includes(alg) ? prev.filter((item) => item !== alg) : [...prev, alg],
+    );
+  };
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    const parsedBudget = editBudget.trim() ? Number.parseInt(editBudget.trim(), 10) : null;
+    try {
+      await saveProfilePreferences({
+        diet: editDiet,
+        default_city: editCity,
+        default_budget: parsedBudget && parsedBudget > 0 ? parsedBudget : null,
+        allergens: editAllergens,
+      });
+      setEditing(false);
+      setSavedNotice(true);
+    } catch {
+      // Surfaced via AuthContext error banner.
+    }
+  };
 
   if (isLoading && !profile) {
     return <LoadingSpinner label="Loading authenticated profile..." />;
@@ -57,15 +105,25 @@ export function ProfileView({
               using your in-memory Bearer token.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void refreshProfile()}
-            disabled={isLoading}
-            className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/20 backdrop-blur-sm transition hover:bg-white/20 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={startEditing}
+              className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
+            >
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+              Edit Preferences
+            </button>
+            <button
+              type="button"
+              onClick={() => void refreshProfile()}
+              disabled={isLoading}
+              className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/20 backdrop-blur-sm transition hover:bg-white/20 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {/* Stat pills */}
@@ -156,6 +214,104 @@ export function ProfileView({
 
       {error ? (
         <ErrorBanner code={error.code} message={error.message} onDismiss={clearError} />
+      ) : null}
+
+      {savedNotice ? (
+        <div
+          role="status"
+          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900"
+        >
+          Profile preferences updated on the backend.
+        </div>
+      ) : null}
+
+      {editing ? (
+        <form
+          onSubmit={handleSave}
+          className="surface-card space-y-4 rounded-2xl border-brand-200 p-5"
+        >
+          <h3 className="text-sm font-bold text-stone-900">Edit Dietary Preferences</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold text-stone-700">Diet</span>
+              <select
+                value={editDiet}
+                onChange={(e) => setEditDiet(e.target.value as DietType)}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+              >
+                {SUPPORTED_DIETS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold text-stone-700">Default City</span>
+              <select
+                value={editCity}
+                onChange={(e) => setEditCity(e.target.value)}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+              >
+                {SUPPORTED_CITIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold text-stone-700">Budget (INR)</span>
+              <input
+                type="number"
+                min={1}
+                max={1000000}
+                value={editBudget}
+                onChange={(e) => setEditBudget(e.target.value)}
+                placeholder="Optional"
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+          <div>
+            <span className="mb-2 block text-xs font-semibold text-stone-700">Allergens</span>
+            <div className="flex flex-wrap gap-2">
+              {DATASET_ALLERGEN_TAXONOMY.map((alg) => {
+                const active = editAllergens.includes(alg);
+                return (
+                  <button
+                    key={alg}
+                    type="button"
+                    onClick={() => toggleEditAllergen(alg)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 transition ${
+                      active
+                        ? "bg-brand-600 text-white ring-brand-600"
+                        : "bg-stone-50 text-stone-700 ring-stone-200 hover:bg-brand-50/60"
+                    }`}
+                  >
+                    {alg}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="btn-brand rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              Save Preferences
+            </button>
+          </div>
+        </form>
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

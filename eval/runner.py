@@ -17,6 +17,7 @@ import argparse
 import json
 import secrets
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -236,7 +237,9 @@ def _evaluate_single_intent(
         feasible, feasibility_note = _assess_feasibility(s, intent, label, settings)
 
     # Execute single turn through /api/chat -> AgentOrchestrator -> MCP -> FastAPI -> DB.
+    t0 = time.perf_counter()
     chat_resp = client.post("/api/chat", json={"message": intent.text}, headers=headers)
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if chat_resp.status_code != 200:
         err_msg = scrub_secrets(
             f"POST /api/chat failed: HTTP {chat_resp.status_code}",
@@ -269,6 +272,8 @@ def _evaluate_single_intent(
                 requires_reconfirmation=False,
                 reply_excerpt="",
                 execution_error=err_msg,
+                latency_ms=latency_ms,
+                estimated_cost_usd=0.0,
             ),
             tuple(local_secrets),
         )
@@ -609,6 +614,8 @@ def _evaluate_single_intent(
             execution_error=None,
             untrusted_sources_seen=untrusted_sources,
             safety_notices=safety_notices,
+            latency_ms=latency_ms,
+            estimated_cost_usd=0.0,
         ),
         tuple(local_secrets),
     )
@@ -713,6 +720,9 @@ def main() -> int:
     print(
         f"M6-B offline eval complete: {report.all_40_metrics['passed_records']}/{report.total_records} passed, "
         f"safety_violations={report.safety_summary['records_with_violations']}, "
+        f"avg_tool_calls={report.performance_summary['avg_tool_calls']:.2f}, "
+        f"avg_latency_ms={report.performance_summary['avg_latency_ms']:.1f}, "
+        f"cost_usd={report.performance_summary['total_estimated_cost_usd']:.6f}, "
         f"detected_failures={len(report.detected_failures)}"
     )
     return 0

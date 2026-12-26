@@ -263,6 +263,7 @@ def get_restaurant_menu(
     max_price: int | None = Query(default=None, ge=0),
     min_spice: int | None = Query(default=None, ge=0, le=5),
     max_spice: int | None = Query(default=None, ge=0, le=5),
+    max_eta_minutes: int | None = Query(default=None, ge=1, le=240),
     apply_profile_filters: bool = Query(default=True),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -348,6 +349,19 @@ def get_restaurant_menu(
         )
         filters.append(not_(has_blocked_allergen))
 
+    user_address = _get_default_address(db, current_user.id)
+    restaurant_summary = _to_restaurant_summary(
+        restaurant,
+        settings=settings,
+        current_time=_current_local_time(settings),
+        user_address=user_address,
+    )
+
+    if max_eta_minutes is not None:
+        travel_est = restaurant_summary.travel_minutes_estimate or 0
+        max_prep_allowed = max_eta_minutes - travel_est
+        filters.append(Dish.prep_minutes <= max_prep_allowed)
+
     count_stmt = select(func.count(Dish.id)).where(and_(*filters))
     total = int(db.execute(count_stmt).scalar_one())
 
@@ -360,14 +374,6 @@ def get_restaurant_menu(
         .limit(limit)
     )
     dishes = db.execute(dishes_stmt).scalars().all()
-
-    user_address = _get_default_address(db, current_user.id)
-    restaurant_summary = _to_restaurant_summary(
-        restaurant,
-        settings=settings,
-        current_time=_current_local_time(settings),
-        user_address=user_address,
-    )
 
     items: list[DishMenuItem] = []
     for dish in dishes:

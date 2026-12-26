@@ -37,10 +37,22 @@ const HIGHLIGHTS = [
 ] as const;
 
 export function AuthScreen() {
-  const { createEvalProfile, signInWithToken, isLoading, error, clearError, health, healthError } =
-    useAuth();
+  const {
+    createEvalProfile,
+    registerAccount,
+    loginAccount,
+    signInWithToken,
+    isLoading,
+    error,
+    clearError,
+    health,
+    healthError,
+  } = useAuth();
 
-  const [mode, setMode] = useState<"eval" | "token">("eval");
+  const [mode, setMode] = useState<"eval" | "login" | "signup" | "token">("eval");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [addressLine, setAddressLine] = useState("");
   const [diet, setDiet] = useState<DietType>("veg");
   const [city, setCity] = useState<string>("Bengaluru");
   const [selectedAllergens, setSelectedAllergens] = useState<string[]>([]);
@@ -83,6 +95,35 @@ export function AuthScreen() {
     try {
       await signInWithToken(rawToken);
       setRawToken("");
+    } catch {
+      // Error surfaced via AuthContext error banner.
+    }
+  };
+
+  const handleLoginSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await loginAccount({ email, password });
+      setPassword("");
+    } catch {
+      // Error surfaced via AuthContext error banner.
+    }
+  };
+
+  const handleSignupSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const parsedBudget = budget.trim() ? Number.parseInt(budget.trim(), 10) : null;
+    try {
+      await registerAccount({
+        email,
+        password,
+        diet,
+        allergens: selectedAllergens,
+        city,
+        budget: parsedBudget && parsedBudget > 0 ? parsedBudget : null,
+        address_line: addressLine.trim(),
+      });
+      setPassword("");
     } catch {
       // Error surfaced via AuthContext error banner.
     }
@@ -176,21 +217,21 @@ export function AuthScreen() {
             </p>
           </div>
 
-          <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-stone-100 p-1.5 ring-1 ring-stone-200/70">
+          <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-stone-100 p-1.5 ring-1 ring-stone-200/70 sm:grid-cols-4">
             <button
               type="button"
               onClick={() => {
                 setMode("eval");
                 clearError();
               }}
-              className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
                 mode === "eval"
                   ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/70"
                   : "text-stone-600 hover:text-stone-900"
               }`}
             >
               <UserPlus
-                className={`h-4 w-4 ${mode === "eval" ? "text-brand-600" : "text-stone-400"}`}
+                className={`h-3.5 w-3.5 ${mode === "eval" ? "text-brand-600" : "text-stone-400"}`}
                 aria-hidden="true"
               />
               Eval Profile
@@ -198,17 +239,45 @@ export function AuthScreen() {
             <button
               type="button"
               onClick={() => {
+                setMode("login");
+                clearError();
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                mode === "login"
+                  ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/70"
+                  : "text-stone-600 hover:text-stone-900"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signup");
+                clearError();
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                mode === "signup"
+                  ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/70"
+                  : "text-stone-600 hover:text-stone-900"
+              }`}
+            >
+              Sign Up
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setMode("token");
                 clearError();
               }}
-              className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
                 mode === "token"
                   ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/70"
                   : "text-stone-600 hover:text-stone-900"
               }`}
             >
               <KeyRound
-                className={`h-4 w-4 ${mode === "token" ? "text-brand-600" : "text-stone-400"}`}
+                className={`h-3.5 w-3.5 ${mode === "token" ? "text-brand-600" : "text-stone-400"}`}
                 aria-hidden="true"
               />
               Existing Token
@@ -335,6 +404,141 @@ export function AuthScreen() {
                 className="btn-brand w-full rounded-xl px-4 py-3 text-sm font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isLoading ? "Creating isolated profile..." : "Start Evaluation Session"}
+              </button>
+            </form>
+          ) : mode === "login" ? (
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <label className="block text-sm">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                  Email
+                </span>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm transition focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
+                />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                  Password
+                </span>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm transition focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="btn-brand w-full rounded-xl px-4 py-3 text-sm font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isLoading ? "Signing in..." : "Sign In"}
+              </button>
+            </form>
+          ) : mode === "signup" ? (
+            <form onSubmit={handleSignupSubmit} className="space-y-3.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    Email
+                  </span>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    Password (8+ chars)
+                  </span>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    Diet
+                  </span>
+                  <select
+                    value={diet}
+                    onChange={(e) => setDiet(e.target.value as DietType)}
+                    className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
+                  >
+                    {SUPPORTED_DIETS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    City
+                  </span>
+                  <select
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
+                  >
+                    {SUPPORTED_CITIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    Budget (INR)
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000000}
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                    className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
+                  />
+                </label>
+              </div>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                  Delivery Address (optional)
+                </span>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={addressLine}
+                  onChange={(e) => setAddressLine(e.target.value)}
+                  placeholder="Street, area, landmark"
+                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="btn-brand w-full rounded-xl px-4 py-3 text-sm font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isLoading ? "Creating account..." : "Create Account"}
               </button>
             </form>
           ) : (
