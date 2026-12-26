@@ -17,7 +17,7 @@ from backend.errors import register_exception_handlers
 from backend.mcp_server import create_mcp_http_app, create_mcp_server
 from backend.mcp_tools import register_mcp_tools
 from backend.migrations import run_migrations
-from backend.routers import auth, cart, health, orders, restaurants
+from backend.routers import auth, cart, chat, health, orders, restaurants
 from backend.security import resolve_jwt_secret
 
 
@@ -116,6 +116,7 @@ def create_app(
     app.include_router(restaurants.router)
     app.include_router(cart.router)
     app.include_router(orders.router)
+    app.include_router(chat.router)
 
     # Register the exact 8 mandatory MCP business tools (delegating in-process
     # to this FastAPI app with caller JWT propagation; zero direct DB access).

@@ -25,6 +25,9 @@ def _load_dotenv_if_present(env_path: Path) -> None:
             os.environ[key] = value
 
 
+SUPPORTED_LLM_PROVIDERS: tuple[str, ...] = ("none", "mock", "gemini", "openai")
+
+
 def _parse_bool(value: str | None, default: bool) -> bool:
     if value is None:
         return default
@@ -136,9 +139,14 @@ class Settings:
     mcp_allowed_hosts: tuple[str, ...] = DEFAULT_MCP_ALLOWED_HOSTS
     mcp_allowed_origins: tuple[str, ...] = DEFAULT_MCP_ALLOWED_ORIGINS
 
-    # Abstracted LLM provider (no key required for Milestone 1)
+    # Abstracted LLM provider (no key required for mock/none)
     llm_provider: str = "none"
     llm_model: str = ""
+    llm_api_key: str = field(default="", repr=False)
+    gemini_api_key: str = field(default="", repr=False)
+    gemini_model: str = "gemini-3.8-flash"
+    llm_max_tool_calls: int = 8
+    llm_max_turns: int = 6
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.tax_rate_percent) or self.tax_rate_percent < 0.0:
@@ -163,6 +171,17 @@ class Settings:
             raise ValueError(f"MCP_PATH must start with '/' and not end with '/', got {self.mcp_path!r}.")
         if not self.mcp_issuer_url.strip():
             raise ValueError("MCP_ISSUER_URL must be non-empty.")
+        if self.llm_provider not in SUPPORTED_LLM_PROVIDERS:
+            raise ValueError(
+                f"Unsupported LLM_PROVIDER {self.llm_provider!r}; "
+                f"expected one of {SUPPORTED_LLM_PROVIDERS}."
+            )
+        if self.llm_max_tool_calls < 1:
+            raise ValueError("LLM_MAX_TOOL_CALLS must be at least 1.")
+        if self.llm_max_turns < 1:
+            raise ValueError("LLM_MAX_TURNS must be at least 1.")
+        if not self.gemini_model.strip():
+            raise ValueError("GEMINI_MODEL must be non-empty.")
 
     @classmethod
     def from_env(cls, load_dotenv: bool = True) -> "Settings":
@@ -216,6 +235,11 @@ class Settings:
             ),
             llm_provider=os.environ.get("LLM_PROVIDER", "none").strip().lower(),
             llm_model=os.environ.get("LLM_MODEL", "").strip(),
+            llm_api_key=os.environ.get("LLM_API_KEY", "").strip(),
+            gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
+            gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash",
+            llm_max_tool_calls=int(os.environ.get("LLM_MAX_TOOL_CALLS", "8")),
+            llm_max_turns=int(os.environ.get("LLM_MAX_TURNS", "6")),
         )
 
 

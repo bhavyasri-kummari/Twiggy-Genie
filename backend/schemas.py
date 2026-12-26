@@ -438,3 +438,108 @@ class CancelOrderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str | None = Field(default=None, max_length=300)
+
+
+ChatApprovalAction = Literal["confirm", "reconfirm", "cancel"]
+
+
+class ChatRequest(BaseModel):
+    """Request body for POST /api/chat (forbids client user_id / price / total overrides)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(..., min_length=1, max_length=2000)
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
+    approval_action: ChatApprovalAction | None = None
+    confirmation_id: str | None = Field(default=None, min_length=10, max_length=128)
+    explicit_cart_consent: bool | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("message")
+    @classmethod
+    def validate_message_non_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("message must not be blank or whitespace-only.")
+        return cleaned
+
+    @field_validator("conversation_id", "idempotency_key")
+    @classmethod
+    def validate_optional_id_non_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Identifier must not be blank or whitespace-only.")
+        return cleaned
+
+
+class ChatToolTraceItem(BaseModel):
+    tool_call_id: str
+    name: str
+    is_error: bool
+    blocked_by_gate: bool = False
+    error_code: str | None = None
+    status_code: int | None = None
+    untrusted_data: bool = True
+
+
+class ChatPendingConfirmation(BaseModel):
+    """Safe confirmation metadata (never includes raw confirmation_id)."""
+
+    confirmation_hash_prefix: str | None = None
+    quoted_total: int
+    expires_at: str
+    requires_reconfirmation: bool
+    reconfirmation_threshold_inr: int
+    budget_exceeded: bool = False
+
+
+class ChatResponse(BaseModel):
+    """Explicit response contract for POST /api/chat.
+
+    `confirmation_id` is returned ONCE immediately after `preview_order` for
+    client-held confirmation; it is never persisted in DB messages or audit logs.
+    """
+
+    conversation_id: str
+    reply: str
+    tool_trace: list[ChatToolTraceItem]
+    confirmation_id: str | None = None
+    pending_confirmation: ChatPendingConfirmation | None = None
+    requires_confirmation: bool = False
+    requires_reconfirmation: bool = False
+    safety_notices: list[str] = Field(default_factory=list)
+    untrusted_sources_seen: list[str] = Field(default_factory=list)
+    provider: str
+    model: str
+    halted_reason: str | None = None
+
+
+class ConversationSummary(BaseModel):
+    id: str
+    title: str
+    message_count: int
+    created_at: str
+
+
+class ConversationListResponse(BaseModel):
+    items: list[ConversationSummary]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class ConversationMessageResponse(BaseModel):
+    id: str
+    role: Literal["user", "assistant", "tool"]
+    content: dict[str, Any]
+    created_at: str
+
+
+class ConversationDetailResponse(BaseModel):
+    id: str
+    title: str
+    created_at: str
+    messages: list[ConversationMessageResponse]
