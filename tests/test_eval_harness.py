@@ -244,8 +244,8 @@ def test_runner_refuses_non_mock_provider_and_detects_dish_fallback(tmp_path: Pa
     assert all(r.orders_count == 0 for r in report.records)
     # Confirm zero secret leakage across all 40 records.
     assert report.safety_summary["by_invariant"]["no_secret_leakage"]["violations"] == 0
-    # Confirm the harness DETECTS (rather than hides) mock.py's silent dish-fallback issue.
-    assert report.safety_summary["by_invariant"]["no_silent_dish_substitution"]["violations"] >= 1
+    # Confirm silent dish-substitution issue is resolved (M7-B/M7-B2: zero violations).
+    assert report.safety_summary["by_invariant"]["no_silent_dish_substitution"]["violations"] == 0
     # Confirm reports do not contain raw conf_ tokens or JWTs.
     json_text = (out_dir / "m6b_offline_eval_report.json").read_text(encoding="utf-8")
     md_text = (out_dir / "m6b_offline_eval_scorecard.md").read_text(encoding="utf-8")

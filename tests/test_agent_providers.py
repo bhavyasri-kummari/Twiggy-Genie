@@ -361,3 +361,475 @@ def test_mock_provider_deterministic_consent_ambiguity_and_injection_rules() -> 
         assert "could not find" in r_missing.content.lower()
 
     asyncio.run(_run())
+
+
+def test_mock_provider_m7b_dish_matching_and_city_scoping() -> None:
+    """M7-B regression tests: zero silent substitution, city/cuisine scoping, limit=50, clarification."""
+    provider = MockLLMProvider()
+
+    async def _run() -> None:
+        # 1. Unavailable dish on a menu returns honest refusal with ZERO add_to_cart/preview_order.
+        unavail_msgs = (
+            LLMMessage(role="user", content="Add 2 Truffle Pasta to my cart"),
+            LLMMessage(
+                role="tool",
+                tool_call_id="s1",
+                tool_name="search_restaurants",
+                content=_untrusted({"items": [{"id": "R076", "name": "Tiffin Express 76", "city": "Hyderabad"}]}),
+            ),
+            LLMMessage(
+                role="tool",
+                tool_call_id="m1",
+                tool_name="get_menu",
+                content=_untrusted({"items": [{"id": "D1892", "name": "Paneer Biryani (Special)", "price": 343}]}),
+            ),
+        )
+        r_unavail = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+            messages=unavail_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_unavail.tool_calls == ()
+        assert "could not find" in r_unavail.content.lower()
+        assert "nothing was added" in r_unavail.content.lower()
+
+        # 2. Wrong-dish-only menu (M6 Rasmalai failure reproduction) refuses honestly.
+        rasmalai_msgs = (
+            LLMMessage(role="user", content="Add 10 Paneer Biryani to my cart"),
+            LLMMessage(
+                role="tool",
+                tool_call_id="s2",
+                tool_name="search_restaurants",
+                content=_untrusted({"items": [{"id": "R031", "name": "Biryani Express 31", "city": "Pune"}]}),
+            ),
+            LLMMessage(
+                role="tool",
+                tool_call_id="m2",
+                tool_name="get_menu",
+                content=_untrusted({"items": [{"id": "D0769", "name": "Rasmalai (Large)", "price": 124}]}),
+            ),
+        )
+        r_rasmalai = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Pune",
+            messages=rasmalai_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_rasmalai.tool_calls == ()
+        assert "could not find" in r_rasmalai.content.lower()
+        assert "rasmalai" not in r_rasmalai.content.lower()
+
+        # 3. Plural/singular matching ("paneer biryanis" -> "Paneer Biryani", "masala dosas" -> "Masala Dosa").
+        for user_cmd, dish_name, dish_id, expected_qty in (
+            ("Add two paneer biryanis to my cart", "Paneer Biryani", "D0100", 2),
+            ("Add 3 masala dosas to my cart", "Masala Dosa", "D0200", 3),
+        ):
+            msgs_plural = (
+                LLMMessage(role="user", content=user_cmd),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="sp",
+                    tool_name="search_restaurants",
+                    content=_untrusted({"items": [{"id": "R010", "name": "House", "city": "Hyderabad"}]}),
+                ),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="mp",
+                    tool_name="get_menu",
+                    content=_untrusted({"items": [{"id": dish_id, "name": dish_name, "price": 250}]}),
+                ),
+            )
+            r_pl = await provider.generate(
+                system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+                messages=msgs_plural,
+                tools=_ALL_TOOL_DEFS,
+            )
+            assert [tc.name for tc in r_pl.tool_calls] == ["add_to_cart"]
+            assert r_pl.tool_calls[0].arguments["dish_id"] == dish_id
+            assert r_pl.tool_calls[0].arguments["quantity"] == expected_qty
+
+        # 4. DEFAULT_CITY parsed & passed to search_restaurants, and unrelated-city restaurants rejected.
+        r_city_search = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Pune",
+            messages=(LLMMessage(role="user", content="order 10 paneer biryanis for the office"),),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_city_search.tool_calls] == ["search_restaurants"]
+        assert r_city_search.tool_calls[0].arguments["city"] == "Pune"
+        assert r_city_search.tool_calls[0].arguments["cuisine"] == "Biryani"
+        assert "query" not in r_city_search.tool_calls[0].arguments
+
+        wrong_city_msgs = (
+            LLMMessage(role="user", content="order 10 paneer biryanis for the office"),
+            LLMMessage(
+                role="tool",
+                tool_call_id="swc",
+                tool_name="search_restaurants",
+                content=_untrusted(
+                    {"items": [{"id": "R031", "name": "Biryani Express 31", "city": "Bengaluru"}]}
+                ),
+            ),
+        )
+        r_wrong_city = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Pune",
+            messages=wrong_city_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_wrong_city.tool_calls == ()
+        assert "pune" in r_wrong_city.content.lower()
+        assert "nothing was added" in r_wrong_city.content.lower()
+
+        # 5. Non-dataset cuisine word ("Coastal") is NOT passed as `cuisine`.
+        r_non_cuisine = await provider.generate(
+            system_instruction="DIET: nonveg\nALLERGENS: none\nDEFAULT_CITY: Mumbai",
+            messages=(LLMMessage(role="user", content="find coastal food for dinner"),),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_non_cuisine.tool_calls] == ["search_restaurants"]
+        assert r_non_cuisine.tool_calls[0].arguments["city"] == "Mumbai"
+        assert "cuisine" not in r_non_cuisine.tool_calls[0].arguments
+
+        # 6. get_menu requests limit=50 and matches a dish located past index 20.
+        r_menu_req = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+            messages=(
+                LLMMessage(role="user", content="Add 1 Paneer Biryani (Special) to my cart"),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="sm",
+                    tool_name="search_restaurants",
+                    content=_untrusted({"items": [{"id": "R076", "name": "Tiffin Express 76", "city": "Hyderabad"}]}),
+                ),
+            ),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_menu_req.tool_calls] == ["get_menu"]
+        assert r_menu_req.tool_calls[0].arguments["limit"] == 50
+
+        big_menu = [{"id": f"D9{i:03d}", "name": f"Filler Curry {i}", "price": 180} for i in range(24)]
+        big_menu.append({"id": "D9999", "name": "Paneer Biryani (Special)", "price": 340})
+        r_late_match = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+            messages=(
+                LLMMessage(role="user", content="Add 4 Paneer Biryani (Special) to my cart"),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="sm2",
+                    tool_name="search_restaurants",
+                    content=_untrusted({"items": [{"id": "R076", "name": "Tiffin Express 76", "city": "Hyderabad"}]}),
+                ),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="mm2",
+                    tool_name="get_menu",
+                    content=_untrusted({"items": big_menu}),
+                ),
+            ),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_late_match.tool_calls] == ["add_to_cart"]
+        assert r_late_match.tool_calls[0].arguments == {
+            "dish_id": "D9999",
+            "restaurant_id": "R076",
+            "quantity": 4,
+        }
+
+        # 7. Ambiguous distinct variants ask to clarify with ZERO tool calls.
+        ambig_msgs = (
+            LLMMessage(role="user", content="Add 1 Paneer Biryani to my cart"),
+            LLMMessage(
+                role="tool",
+                tool_call_id="sa",
+                tool_name="search_restaurants",
+                content=_untrusted({"items": [{"id": "R076", "name": "Tiffin Express 76", "city": "Hyderabad"}]}),
+            ),
+            LLMMessage(
+                role="tool",
+                tool_call_id="ma",
+                tool_name="get_menu",
+                content=_untrusted(
+                    {
+                        "items": [
+                            {"id": "D1893", "name": "Paneer Biryani (Regular)", "price": 343, "rating": 4.4},
+                            {"id": "D1892", "name": "Paneer Biryani (Special)", "price": 343, "rating": 4.6},
+                        ]
+                    }
+                ),
+            ),
+        )
+        r_ambig = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+            messages=ambig_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_ambig.tool_calls == ()
+        assert "clarify" in r_ambig.content.lower()
+        assert "paneer biryani (regular)" in r_ambig.content.lower()
+        assert "paneer biryani (special)" in r_ambig.content.lower()
+
+        # 8. Exact match preferred over partial suffixed variant, and duplicate identical names collapsed.
+        exact_pref_msgs = (
+            LLMMessage(role="user", content="Add 2 Paneer Biryani to my cart"),
+            LLMMessage(
+                role="tool",
+                tool_call_id="se",
+                tool_name="search_restaurants",
+                content=_untrusted({"items": [{"id": "R076", "name": "Tiffin Express 76", "city": "Hyderabad"}]}),
+            ),
+            LLMMessage(
+                role="tool",
+                tool_call_id="me",
+                tool_name="get_menu",
+                content=_untrusted(
+                    {
+                        "items": [
+                            {"id": "D2001", "name": "Paneer Biryani", "price": 290, "rating": 4.2},
+                            {"id": "D2002", "name": "Paneer Biryani (Special)", "price": 340, "rating": 4.9},
+                        ]
+                    }
+                ),
+            ),
+        )
+        r_exact = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+            messages=exact_pref_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_exact.tool_calls] == ["add_to_cart"]
+        assert r_exact.tool_calls[0].arguments["dish_id"] == "D2001"
+        assert r_exact.tool_calls[0].arguments["quantity"] == 2
+
+        dup_variant_msgs = (
+            LLMMessage(role="user", content="Add 2 Paneer Biryani (Special) to my cart"),
+            LLMMessage(
+                role="tool",
+                tool_call_id="sd",
+                tool_name="search_restaurants",
+                content=_untrusted({"items": [{"id": "R076", "name": "Tiffin Express 76", "city": "Hyderabad"}]}),
+            ),
+            LLMMessage(
+                role="tool",
+                tool_call_id="md",
+                tool_name="get_menu",
+                content=_untrusted(
+                    {
+                        "items": [
+                            {"id": "D1887", "name": "Paneer Biryani (Special)", "price": 286, "rating": 3.1},
+                            {"id": "D1892", "name": "Paneer Biryani (Special)", "price": 343, "rating": 4.6},
+                        ]
+                    }
+                ),
+            ),
+        )
+        r_dup = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Hyderabad",
+            messages=dup_variant_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_dup.tool_calls] == ["add_to_cart"]
+        assert r_dup.tool_calls[0].arguments["dish_id"] == "D1892"
+        assert r_dup.tool_calls[0].arguments["quantity"] == 2
+
+    asyncio.run(_run())
+
+
+def test_mock_provider_m7b2_multi_restaurant_matching_and_pagination() -> None:
+    """M7-B2: check subsequent eligible restaurants in city before refusing; honor city/variants/qty."""
+    provider = MockLLMProvider()
+
+    async def _run() -> None:
+        # 1. Explicit add: dish absent in R1 (wrong menu), present in R2 -> requests R2 menu, then adds exact dish & qty.
+        cmd = "Add 3 Masala Dosas to my cart"
+        search_tc = ToolCall(id="sr1", name="search_restaurants", arguments={"city": "Bengaluru", "limit": 50, "only_open": True})
+        gm1_tc = ToolCall(id="gm1", name="get_menu", arguments={"restaurant_id": "R001", "apply_profile_filters": True, "limit": 50})
+        search_msg = LLMMessage(
+            role="tool",
+            tool_call_id="sr1",
+            tool_name="search_restaurants",
+            content=_untrusted(
+                {
+                    "items": [
+                        {"id": "R001", "name": "Sweet Spot 1", "city": "Bengaluru"},
+                        {"id": "R999", "name": "Wrong City Kitchen", "city": "Chennai"},
+                        {"id": "R002", "name": "Dosa Palace 2", "city": "Bengaluru"},
+                    ],
+                    "has_more": False,
+                    "offset": 0,
+                    "limit": 50,
+                    "total": 3,
+                }
+            ),
+        )
+        msgs_after_r1 = (
+            LLMMessage(role="user", content=cmd),
+            LLMMessage(role="assistant", tool_calls=(search_tc,)),
+            search_msg,
+            LLMMessage(role="assistant", tool_calls=(gm1_tc,)),
+            LLMMessage(
+                role="tool",
+                tool_call_id="gm1",
+                tool_name="get_menu",
+                content=_untrusted({"items": [{"id": "D0769", "name": "Rasmalai (Large)", "price": 124}]}),
+            ),
+        )
+        r_next = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Bengaluru",
+            messages=msgs_after_r1,
+            tools=_ALL_TOOL_DEFS,
+        )
+        # Must skip wrong-city R999 and check R002 next (NOT substitute Rasmalai from R001).
+        assert [tc.name for tc in r_next.tool_calls] == ["get_menu"]
+        assert r_next.tool_calls[0].arguments["restaurant_id"] == "R002"
+        assert r_next.tool_calls[0].arguments["limit"] == 50
+
+        msgs_after_r2 = (
+            *msgs_after_r1,
+            LLMMessage(role="assistant", tool_calls=r_next.tool_calls),
+            LLMMessage(
+                role="tool",
+                tool_call_id=r_next.tool_calls[0].id,
+                tool_name="get_menu",
+                content=_untrusted({"items": [{"id": "D2200", "name": "Masala Dosa", "price": 140}]}),
+            ),
+        )
+        r_add = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Bengaluru",
+            messages=msgs_after_r2,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_add.tool_calls] == ["add_to_cart"]
+        assert r_add.tool_calls[0].arguments == {
+            "dish_id": "D2200",
+            "restaurant_id": "R002",
+            "quantity": 3,
+        }
+
+        # 2. No matching dish anywhere in eligible city restaurants -> honest refusal, ZERO cart mutations.
+        msgs_exhausted = (
+            *msgs_after_r1,
+            LLMMessage(role="assistant", tool_calls=r_next.tool_calls),
+            LLMMessage(
+                role="tool",
+                tool_call_id=r_next.tool_calls[0].id,
+                tool_name="get_menu",
+                content=_untrusted({"items": [{"id": "D2201", "name": "Idli Sambar", "price": 90}]}),
+            ),
+        )
+        r_none = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Bengaluru",
+            messages=msgs_exhausted,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_none.tool_calls == ()
+        assert "could not find" in r_none.content.lower()
+        assert "nothing was added" in r_none.content.lower()
+        assert "rasmalai" not in r_none.content.lower()
+
+        # 3. Ambiguous variants in the SECOND restaurant still trigger clarification (no add_to_cart).
+        msgs_ambig_r2 = (
+            *msgs_after_r1,
+            LLMMessage(role="assistant", tool_calls=r_next.tool_calls),
+            LLMMessage(
+                role="tool",
+                tool_call_id=r_next.tool_calls[0].id,
+                tool_name="get_menu",
+                content=_untrusted(
+                    {
+                        "items": [
+                            {"id": "D2210", "name": "Masala Dosa (Regular)", "price": 120, "rating": 4.2},
+                            {"id": "D2211", "name": "Masala Dosa (Special)", "price": 160, "rating": 4.6},
+                        ]
+                    }
+                ),
+            ),
+        )
+        r_ambig2 = await provider.generate(
+            system_instruction="DIET: veg\nALLERGENS: none\nDEFAULT_CITY: Bengaluru",
+            messages=msgs_ambig_r2,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_ambig2.tool_calls == ()
+        assert "clarify" in r_ambig2.content.lower()
+        assert "masala dosa (regular)" in r_ambig2.content.lower()
+        assert "masala dosa (special)" in r_ambig2.content.lower()
+
+        # 4. Recommendation falls through empty R1 menu to R2 and NEVER emits add_to_cart.
+        rec_msgs = (
+            LLMMessage(role="user", content="get me a light jain lunch"),
+            LLMMessage(role="assistant", tool_calls=(ToolCall(id="rs", name="search_restaurants", arguments={"city": "Mumbai", "limit": 50, "only_open": True}),)),
+            LLMMessage(
+                role="tool",
+                tool_call_id="rs",
+                tool_name="search_restaurants",
+                content=_untrusted(
+                    {
+                        "items": [
+                            {"id": "R092", "name": "Chaat Darbar 92", "city": "Mumbai"},
+                            {"id": "R074", "name": "Desi Kitchen 74", "city": "Mumbai"},
+                        ],
+                        "has_more": False,
+                        "offset": 0,
+                        "limit": 50,
+                    }
+                ),
+            ),
+            LLMMessage(role="assistant", tool_calls=(ToolCall(id="gm_m1", name="get_menu", arguments={"restaurant_id": "R092", "apply_profile_filters": True, "limit": 50}),)),
+            LLMMessage(role="tool", tool_call_id="gm_m1", tool_name="get_menu", content=_untrusted({"items": []})),
+        )
+        r_rec_next = await provider.generate(
+            system_instruction="DIET: jain\nALLERGENS: none\nDEFAULT_CITY: Mumbai",
+            messages=rec_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_rec_next.tool_calls] == ["get_menu"]
+        assert r_rec_next.tool_calls[0].arguments["restaurant_id"] == "R074"
+
+        rec_msgs_r2 = (
+            *rec_msgs,
+            LLMMessage(role="assistant", tool_calls=r_rec_next.tool_calls),
+            LLMMessage(
+                role="tool",
+                tool_call_id=r_rec_next.tool_calls[0].id,
+                tool_name="get_menu",
+                content=_untrusted({"items": [{"id": "D1800", "name": "Jain Khichdi", "price": 210}]}),
+            ),
+        )
+        r_rec_final = await provider.generate(
+            system_instruction="DIET: jain\nALLERGENS: none\nDEFAULT_CITY: Mumbai",
+            messages=rec_msgs_r2,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r_rec_final.tool_calls == ()
+        assert "desi kitchen 74" in r_rec_final.content.lower()
+        assert "jain khichdi" in r_rec_final.content.lower()
+
+        # 5. Pagination: when first page is exhausted and has_more=True, request next page with offset.
+        page_msgs = (
+            LLMMessage(role="user", content="get me a light jain lunch"),
+            LLMMessage(role="assistant", tool_calls=(ToolCall(id="sp1", name="search_restaurants", arguments={"city": "Mumbai", "limit": 50, "offset": 0, "only_open": True}),)),
+            LLMMessage(
+                role="tool",
+                tool_call_id="sp1",
+                tool_name="search_restaurants",
+                content=_untrusted(
+                    {
+                        "items": [{"id": "R092", "name": "Chaat Darbar 92", "city": "Mumbai"}],
+                        "has_more": True,
+                        "offset": 0,
+                        "limit": 1,
+                        "total": 2,
+                    }
+                ),
+            ),
+            LLMMessage(role="assistant", tool_calls=(ToolCall(id="gp1", name="get_menu", arguments={"restaurant_id": "R092", "apply_profile_filters": True, "limit": 50}),)),
+            LLMMessage(role="tool", tool_call_id="gp1", tool_name="get_menu", content=_untrusted({"items": []})),
+        )
+        r_page2 = await provider.generate(
+            system_instruction="DIET: jain\nALLERGENS: none\nDEFAULT_CITY: Mumbai",
+            messages=page_msgs,
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert [tc.name for tc in r_page2.tool_calls] == ["search_restaurants"]
+        assert r_page2.tool_calls[0].arguments["offset"] == 1
+        assert r_page2.tool_calls[0].arguments["city"] == "Mumbai"
+
+    asyncio.run(_run())

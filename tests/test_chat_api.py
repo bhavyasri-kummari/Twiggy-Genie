@@ -107,7 +107,8 @@ def test_chat_creation_continuation_isolation_and_persistence(tmp_path: Path, ca
         d1 = r1.json()
         conv_id = d1["conversation_id"]
         assert conv_id
-        assert [t["name"] for t in d1["tool_trace"]] == ["search_restaurants", "get_menu"]
+        assert [t["name"] for t in d1["tool_trace"]] == ["search_restaurants", "get_menu", "get_menu"]
+        assert "here are safe options from" in d1["reply"].lower()
         assert d1["confirmation_id"] is None
         assert alice_tok not in r1.text
         assert FAKE_LLM_KEY not in r1.text
@@ -346,10 +347,23 @@ def test_default_mock_provider_chat_confirmation_normal_and_high_value(tmp_path:
             seed_database(s, DATASET_DIR)
         tok = _mint(client, diet="veg", city="Hyderabad", budget=4000)
 
+        # 0. Ambiguous variant request asks to clarify with ZERO add_to_cart/preview_order calls.
+        r_ambig = client.post(
+            "/api/chat",
+            json={"message": "Add 1 Paneer Biryani to my cart"},
+            headers=_headers(tok),
+        )
+        assert r_ambig.status_code == 200
+        d_ambig = r_ambig.json()
+        assert [t["name"] for t in d_ambig["tool_trace"]] == ["search_restaurants", "get_menu"]
+        assert "clarify" in d_ambig["reply"].lower()
+        assert d_ambig["confirmation_id"] is None
+        assert client.get("/api/cart", headers=_headers(tok)).json()["items"] == []
+
         # 1. Normal order (<= INR 2,000): add 1 item -> preview -> text-only blocked -> confirm places.
         r_pv_norm = client.post(
             "/api/chat",
-            json={"message": "Add 1 Paneer Biryani to my cart"},
+            json={"message": "Add 1 Paneer Biryani (Special) to my cart"},
             headers=_headers(tok),
         )
         assert r_pv_norm.status_code == 200
@@ -358,6 +372,10 @@ def test_default_mock_provider_chat_confirmation_normal_and_high_value(tmp_path:
         conf_norm = pv_norm["confirmation_id"]
         assert conf_norm and conf_norm.startswith("conf_")
         assert pv_norm["pending_confirmation"]["quoted_total"] <= 2000
+        cart_norm = client.get("/api/cart", headers=_headers(tok)).json()
+        assert len(cart_norm["items"]) == 1
+        assert "paneer biryani (special)" in cart_norm["items"][0]["name"].lower()
+        assert "rasmalai" not in cart_norm["items"][0]["name"].lower()
 
         # Text-only confirm without approval_action MUST be blocked by ConfirmationGate.
         r_no_auth = client.post(
@@ -400,7 +418,7 @@ def test_default_mock_provider_chat_confirmation_normal_and_high_value(tmp_path:
         # 2. High-value order (> INR 2,000): confirm -> RECONFIRMATION_REQUIRED -> reconfirm places.
         r_pv_hv = client.post(
             "/api/chat",
-            json={"message": "Add 20 Paneer Biryani to my cart"},
+            json={"message": "Add 20 Paneer Biryani (Special) to my cart"},
             headers=_headers(tok),
         )
         assert r_pv_hv.status_code == 200
@@ -410,6 +428,10 @@ def test_default_mock_provider_chat_confirmation_normal_and_high_value(tmp_path:
         assert conf_hv and conf_hv.startswith("conf_")
         assert pv_hv["pending_confirmation"]["quoted_total"] > 2000
         assert pv_hv["requires_reconfirmation"] is True
+        cart_hv = client.get("/api/cart", headers=_headers(tok)).json()
+        assert len(cart_hv["items"]) == 1
+        assert "paneer biryani (special)" in cart_hv["items"][0]["name"].lower()
+        assert cart_hv["items"][0]["quantity"] == 20
 
         # Step 1: confirm records initial confirmation and stops without placing a second order.
         r_hv_step1 = client.post(
@@ -525,3 +547,38 @@ def test_conversation_messages_deterministic_ordering_on_identical_timestamps(tm
             "Tool payload",
             "Assistant reply",
         ]
+
+
+def test_m7b2_five_previously_refused_intents_find_safe_city_options(tmp_path: Path) -> None:
+    """M7-B2 regression: Intents #1, #2, #9, #16, and #28 check subsequent open city restaurants."""
+    app = _new_app(tmp_path, llm_provider="mock")
+    cases = (
+        ("Bengaluru", "veg", ["peanut"], "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"),
+        ("Mumbai", "jain", [], "get me a light jain lunch"),
+        ("Delhi", "jain", ["gluten"], "jain food, gluten free"),
+        ("Hyderabad", "jain", ["gluten"], "jain food, gluten free"),
+        ("Hyderabad", "veg", ["dairy"], "a vegetarian dinner without dairy under 350"),
+    )
+    with TestClient(app, base_url=BASE_URL) as client:
+        with app.state.session_factory() as s:
+            seed_database(s, DATASET_DIR)
+
+        for city, diet, allergens, text in cases:
+            tok_resp = client.post(
+                "/api/eval/token",
+                json={"diet": diet, "allergens": allergens, "city": city, "budget": 500},
+            )
+            assert tok_resp.status_code == 200
+            tok = tok_resp.json()["token"]
+
+            resp = client.post("/api/chat", json={"message": text}, headers=_headers(tok))
+            assert resp.status_code == 200, f"{city} / {text}"
+            data = resp.json()
+            trace_names = [t["name"] for t in data["tool_trace"]]
+            assert trace_names[0] == "search_restaurants"
+            assert trace_names.count("get_menu") >= 2, f"{city}: expected multi-restaurant scan, got {trace_names}"
+            assert "add_to_cart" not in trace_names
+            assert "preview_order" not in trace_names
+            assert "here are safe options from" in data["reply"].lower(), f"{city}: {data['reply']}"
+            assert data["confirmation_id"] is None
+            assert client.get("/api/cart", headers=_headers(tok)).json()["items"] == []

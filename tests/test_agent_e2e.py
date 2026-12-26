@@ -90,7 +90,7 @@ def test_e2e_complete_14_step_authenticated_lifecycle_and_isolation(
         assert r_rec.status_code == 200
         d_rec = r_rec.json()
         conv_id = d_rec["conversation_id"]
-        assert [t["name"] for t in d_rec["tool_trace"]] == ["search_restaurants", "get_menu"]
+        assert [t["name"] for t in d_rec["tool_trace"]] == ["search_restaurants", "get_menu", "get_menu"]
         assert all(not t["is_error"] for t in d_rec["tool_trace"])
         assert d_rec["confirmation_id"] is None
         assert client.get("/api/cart", headers=_headers(alice_tok)).json()["items"] == []

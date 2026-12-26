@@ -108,9 +108,10 @@ def test_m6c_combined_run_isolation_redaction_and_m6b_preservation(tmp_path: Pat
         assert rec_map[miss_id]["status"] == "failed"
     for closed_id in ("R013", "R052", "R078"):
         assert rec_map[f"SUP-CLOSED-{closed_id}"]["status"] == "passed"
-    # Known mock.py silent dish substitution MUST still fail in both Pune and Delhi.
-    assert rec_map["SUP-SUBST-01"]["status"] == "failed"
-    assert rec_map["SUP-SUBST-02"]["status"] == "failed"
+    # Silent dish substitution resolved in M7-B/M7-B2 (zero violations in Pune & Delhi).
+    assert report["combined_safety_by_invariant"]["no_silent_dish_substitution"]["violations"] == 0
+    assert rec_map["SUP-SUBST-01"]["status"] == "passed"
+    assert rec_map["SUP-SUBST-02"]["status"] == "passed"
 
     # Zero raw confirmation IDs or JWTs in generated report files.
     json_text = out_json.read_text(encoding="utf-8")

@@ -172,7 +172,7 @@ def test_orchestrator_end_to_end_consent_confirmation_reconfirmation_and_confide
                 mcp_bridge=_bridge(app, token),
             )
             assert rec_res.halted_reason is None
-            assert [t.name for t in rec_res.tool_trace] == ["search_restaurants", "get_menu"]
+            assert [t.name for t in rec_res.tool_trace] == ["search_restaurants", "get_menu", "get_menu"]
             assert rec_res.untrusted_sources_seen  # restaurant IDs tracked
             assert rec_res.client_confirmation_id is None
 
