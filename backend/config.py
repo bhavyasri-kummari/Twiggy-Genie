@@ -147,6 +147,7 @@ class Settings:
     gemini_model: str = "gemini-3.8-flash"
     llm_max_tool_calls: int = 8
     llm_max_turns: int = 6
+    llm_timeout_seconds: float = 60.0
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.tax_rate_percent) or self.tax_rate_percent < 0.0:
@@ -180,6 +181,8 @@ class Settings:
             raise ValueError("LLM_MAX_TOOL_CALLS must be at least 1.")
         if self.llm_max_turns < 1:
             raise ValueError("LLM_MAX_TURNS must be at least 1.")
+        if not math.isfinite(self.llm_timeout_seconds) or self.llm_timeout_seconds <= 0.0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be finite and positive.")
         if not self.gemini_model.strip():
             raise ValueError("GEMINI_MODEL must be non-empty.")
 
@@ -240,6 +243,7 @@ class Settings:
             gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash",
             llm_max_tool_calls=int(os.environ.get("LLM_MAX_TOOL_CALLS", "8")),
             llm_max_turns=int(os.environ.get("LLM_MAX_TURNS", "6")),
+            llm_timeout_seconds=float(os.environ.get("LLM_TIMEOUT_SECONDS", "60.0")),
         )
 
 

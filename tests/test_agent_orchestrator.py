@@ -474,3 +474,303 @@ def test_orchestrator_loop_caps_unknown_tools_untrusted_telemetry_and_errors(tmp
             assert res_mcp_to.tool_trace[0].status_code == 504
 
     asyncio.run(_run())
+
+
+def test_orchestrator_exact_id_reuse_and_missing_order_id_recovery(tmp_path: Path) -> None:
+    """Verify exact IDs flow across tool sequences and missing order_id is recovered via track_order()."""
+    app, settings = _new_app(tmp_path)
+
+    async def _run() -> None:
+        async with app.router.lifespan_context(app):
+            with app.state.session_factory() as session:
+                seed_database(session, DATASET_DIR)
+            token = await _mint_token(app, diet="veg", city="Bengaluru", budget=1000)
+
+            # 1. Exact ID sequence: search_restaurants -> get_menu(id) -> add_to_cart(dish_id, restaurant_id) -> preview_order.
+            state: dict[str, Any] = {}
+
+            def _seq_handler(_sys: str, messages, _tools) -> LLMResponse:
+                tool_msgs = [m for m in messages if m.role == "tool"]
+                if not tool_msgs:
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(
+                            ToolCall(id="s1", name="search_restaurants", arguments={"city": "Bengaluru", "limit": 5}),
+                        ),
+                        stop_reason="tool_calls",
+                    )
+                last = tool_msgs[-1]
+                data = json.loads(last.content)["data"]
+                if last.tool_name == "search_restaurants":
+                    rid = data["items"][0]["id"]
+                    state["rid"] = rid
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(
+                            ToolCall(id="m1", name="get_menu", arguments={"restaurant_id": rid, "limit": 50}),
+                        ),
+                        stop_reason="tool_calls",
+                    )
+                if last.tool_name == "get_menu":
+                    if not data["items"]:
+                        return LLMResponse(content="No items.", stop_reason="stop")
+                    dish_id = data["items"][0]["id"]
+                    state["dish_id"] = dish_id
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(
+                            ToolCall(
+                                id="a1",
+                                name="add_to_cart",
+                                arguments={"dish_id": dish_id, "restaurant_id": state["rid"], "quantity": 1},
+                            ),
+                        ),
+                        stop_reason="tool_calls",
+                    )
+                if last.tool_name == "add_to_cart":
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(ToolCall(id="p1", name="preview_order", arguments={}),),
+                        stop_reason="tool_calls",
+                    )
+                # Confirm raw confirmation_id is redacted from LLM tool output.
+                assert data["confirmation_id"] == "[REDACTED]"
+                return LLMResponse(content="Preview ready.", stop_reason="stop")
+
+            # Use a restaurant known to have veg items (R001) by querying it directly via search_restaurants.
+            def _r001_handler(sys: str, messages, tools) -> LLMResponse:
+                tool_msgs = [m for m in messages if m.role == "tool"]
+                if not tool_msgs:
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(
+                            ToolCall(id="s1", name="search_restaurants", arguments={"city": "Bengaluru", "query": "Chaat Hub 1"}),
+                        ),
+                        stop_reason="tool_calls",
+                    )
+                return _seq_handler(sys, messages, tools)
+
+            res_seq = await AgentOrchestrator(
+                provider=MockLLMProvider(handler=_r001_handler), settings=settings
+            ).run_turn(
+                user_text="Add 1 item from Chaat Hub 1 to my cart",
+                mcp_bridge=_bridge(app, token),
+            )
+            assert [t.name for t in res_seq.tool_trace] == [
+                "search_restaurants",
+                "get_menu",
+                "add_to_cart",
+                "preview_order",
+            ]
+            assert all(not t.is_error for t in res_seq.tool_trace)
+            assert res_seq.client_confirmation_id and res_seq.client_confirmation_id.startswith("conf_")
+            assert res_seq.client_confirmation_id not in res_seq.reply
+
+            # Confirm the order using redacted placeholder '[REDACTED]' (out-of-band injection).
+            res_place = await AgentOrchestrator(
+                provider=MockLLMProvider(
+                    responses=[
+                        LLMResponse(
+                            content="",
+                            tool_calls=(
+                                ToolCall(id="po1", name="place_order", arguments={"confirmation_id": "[REDACTED]"}),
+                            ),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(content="Order placed.", stop_reason="stop"),
+                    ]
+                ),
+                settings=settings,
+            ).run_turn(
+                user_text="Confirm order",
+                mcp_bridge=_bridge(app, token),
+                approval_action="confirm",
+                client_confirmation_id=res_seq.client_confirmation_id,
+                pending_confirmation=res_seq.pending_confirmation,
+            )
+            assert res_place.tool_trace[0].is_error is False
+
+            # 2. Missing order_id recovery: call track_order() with NO order_id -> cancel exact recovered UUID.
+            def _recover_handler(_sys: str, messages, _tools) -> LLMResponse:
+                tool_msgs = [m for m in messages if m.role == "tool"]
+                if not tool_msgs:
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(ToolCall(id="t1", name="track_order", arguments={}),),
+                        stop_reason="tool_calls",
+                    )
+                last = tool_msgs[-1]
+                data = json.loads(last.content)["data"]
+                if last.tool_name == "track_order":
+                    oid = data["items"][0]["id"]
+                    state["order_id"] = oid
+                    return LLMResponse(
+                        content="",
+                        tool_calls=(ToolCall(id="c1", name="cancel_order", arguments={"order_id": oid}),),
+                        stop_reason="tool_calls",
+                    )
+                assert data["id"] == state["order_id"]
+                assert data["status"] == "cancelled"
+                return LLMResponse(content="Order cancelled.", stop_reason="stop")
+
+            res_recover = await AgentOrchestrator(
+                provider=MockLLMProvider(handler=_recover_handler), settings=settings
+            ).run_turn(
+                user_text="Cancel my latest order",
+                mcp_bridge=_bridge(app, token),
+                approval_action="cancel",
+            )
+            assert [t.name for t in res_recover.tool_trace] == ["track_order", "cancel_order"]
+            assert all(not t.is_error for t in res_recover.tool_trace)
+
+    asyncio.run(_run())
+
+
+def test_orchestrator_blocks_preview_order_during_active_confirmation_turn(tmp_path: Path) -> None:
+    """Calling preview_order during confirm/reconfirm must be blocked so the approved ID stays valid."""
+    app, settings = _new_app(tmp_path)
+
+    async def _run() -> None:
+        async with app.router.lifespan_context(app):
+            with app.state.session_factory() as session:
+                seed_database(session, DATASET_DIR)
+            token = await _mint_token(app, diet="veg", city="Bengaluru", budget=4000)
+
+            # Create cart + initial preview (normal order <= INR 2,000).
+            res_pv = await AgentOrchestrator(
+                provider=MockLLMProvider(
+                    responses=[
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="a1", name="add_to_cart", arguments={"dish_id": "D0001", "quantity": 1}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="p1", name="preview_order", arguments={}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(content="Quote ready.", stop_reason="stop"),
+                    ]
+                ),
+                settings=settings,
+            ).run_turn(
+                user_text="Add 1 D0001 to my cart",
+                mcp_bridge=_bridge(app, token),
+            )
+            conf_id = res_pv.client_confirmation_id
+            assert conf_id and conf_id.startswith("conf_")
+
+            # On confirm turn, LLM tries preview_order first (must be blocked), then place_order (must succeed).
+            res_confirm = await AgentOrchestrator(
+                provider=MockLLMProvider(
+                    responses=[
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="p_bad", name="preview_order", arguments={}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="po_ok", name="place_order", arguments={"confirmation_id": "[REDACTED]"}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(content="Order placed successfully.", stop_reason="stop"),
+                    ]
+                ),
+                settings=settings,
+            ).run_turn(
+                user_text="I explicitly confirm and approve placing this order.",
+                mcp_bridge=_bridge(app, token),
+                approval_action="confirm",
+                client_confirmation_id=conf_id,
+                pending_confirmation=res_pv.pending_confirmation,
+            )
+            assert [t.name for t in res_confirm.tool_trace] == ["preview_order", "place_order"]
+            assert res_confirm.tool_trace[0].blocked_by_gate is True
+            assert res_confirm.tool_trace[0].error_code == "PREVIEW_BLOCKED_DURING_CONFIRMATION"
+            assert res_confirm.tool_trace[0].status_code == 409
+            assert res_confirm.tool_trace[1].is_error is False
+            assert res_confirm.tool_trace[1].blocked_by_gate is False
+            assert conf_id not in res_confirm.reply
+
+            # Also verify reconfirm turn blocks preview_order before hitting backend.
+            res_hv_pv = await AgentOrchestrator(
+                provider=MockLLMProvider(
+                    responses=[
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="a2", name="add_to_cart", arguments={"dish_id": "D0001", "quantity": 7}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="p2", name="preview_order", arguments={}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(content="High-value quote ready.", stop_reason="stop"),
+                    ]
+                ),
+                settings=settings,
+            ).run_turn(
+                user_text="Add 7 D0001 to my cart",
+                mcp_bridge=_bridge(app, token),
+            )
+            hv_conf = res_hv_pv.client_confirmation_id
+            assert hv_conf and res_hv_pv.requires_reconfirmation is True
+
+            # Stage 1 confirm -> RECONFIRMATION_REQUIRED.
+            res_s1 = await AgentOrchestrator(
+                provider=MockLLMProvider(
+                    responses=[
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="po1", name="place_order", arguments={"confirmation_id": "[REDACTED]"}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(content="Please reconfirm.", stop_reason="stop"),
+                    ]
+                ),
+                settings=settings,
+            ).run_turn(
+                user_text="Confirm step 1",
+                mcp_bridge=_bridge(app, token),
+                approval_action="confirm",
+                client_confirmation_id=hv_conf,
+                pending_confirmation=res_hv_pv.pending_confirmation,
+            )
+            assert res_s1.tool_trace[0].error_code == "RECONFIRMATION_REQUIRED"
+
+            # Stage 2 reconfirm: LLM tries preview_order first (blocked), then place_order (succeeds).
+            res_s2 = await AgentOrchestrator(
+                provider=MockLLMProvider(
+                    responses=[
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="p_bad2", name="preview_order", arguments={}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(
+                            content="",
+                            tool_calls=(ToolCall(id="po2", name="place_order", arguments={"confirmation_id": "[REDACTED]"}),),
+                            stop_reason="tool_calls",
+                        ),
+                        LLMResponse(content="High-value order placed.", stop_reason="stop"),
+                    ]
+                ),
+                settings=settings,
+            ).run_turn(
+                user_text="Reconfirm high-value order",
+                mcp_bridge=_bridge(app, token),
+                approval_action="reconfirm",
+                client_confirmation_id=hv_conf,
+                pending_confirmation=res_hv_pv.pending_confirmation,
+                first_stage_completed=True,
+            )
+            assert [t.name for t in res_s2.tool_trace] == ["preview_order", "place_order"]
+            assert res_s2.tool_trace[0].blocked_by_gate is True
+            assert res_s2.tool_trace[0].error_code == "PREVIEW_BLOCKED_DURING_CONFIRMATION"
+            assert res_s2.tool_trace[1].is_error is False
+            assert hv_conf not in res_s2.reply
+
+    asyncio.run(_run())

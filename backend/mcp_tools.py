@@ -266,9 +266,33 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         structured_output=False,
     )
     async def search_restaurants(
-        city: Annotated[str | None, Field(max_length=100)] = None,
-        cuisine: Annotated[str | None, Field(max_length=100)] = None,
-        query: Annotated[str | None, Field(max_length=120)] = None,
+        city: Annotated[
+            str | None,
+            Field(
+                max_length=100,
+                description=(
+                    "Optional exact city name. Supported values: Bengaluru, Chennai, Delhi, "
+                    "Hyderabad, Mumbai, Pune."
+                ),
+            ),
+        ] = None,
+        cuisine: Annotated[
+            str | None,
+            Field(
+                max_length=100,
+                description=(
+                    "Optional exact cuisine filter. Supported values: Biryani, Chinese, Desserts, "
+                    "Healthy, North Indian, Seafood, South Indian, Street Food."
+                ),
+            ),
+        ] = None,
+        query: Annotated[
+            str | None,
+            Field(
+                max_length=120,
+                description="Optional text query matched against restaurant name and cuisine only (not description).",
+            ),
+        ] = None,
         min_rating: Annotated[float | None, Field(ge=0.0, le=5.0)] = None,
         max_price_band: Annotated[int | None, Field(ge=1, le=3)] = None,
         only_open: bool = True,
@@ -302,10 +326,12 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
     @mcp_server.tool(
         name="get_menu",
         description=(
-            "Retrieve a restaurant's menu with dietary, veg_type, jain_only, allergen, "
-            "price, spice (0-5), and pagination filters. Caller profile diet and allergen "
-            "restrictions are applied by default. Allergens outside the 7-allergen dataset "
-            "taxonomy and empty allergen lists are NEVER marked verified safe."
+            "Retrieve a restaurant's menu using the exact restaurant_id returned by "
+            "search_restaurants (for example, 'R031' — NOT the restaurant's display name). "
+            "Supports dietary, veg_type, jain_only, allergen, price, spice (0-5), and "
+            "pagination filters. Caller profile diet and allergen restrictions are applied "
+            "by default. Allergens outside the 7-allergen dataset taxonomy and empty "
+            "allergen lists are NEVER marked verified safe."
         ),
         annotations=ToolAnnotations(
             title="Get Restaurant Menu",
@@ -316,7 +342,18 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         structured_output=False,
     )
     async def get_menu(
-        restaurant_id: Annotated[str, Field(min_length=1, max_length=32), AfterValidator(_require_non_blank)],
+        restaurant_id: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=32,
+                description=(
+                    "Exact restaurant ID returned by search_restaurants (e.g. 'R031'), "
+                    "NOT the restaurant's display name."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
+        ],
         query: Annotated[str | None, Field(max_length=120)] = None,
         diet: DietLiteral | None = None,
         veg_type: VegTypeLiteral | None = None,
@@ -367,10 +404,12 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
     @mcp_server.tool(
         name="add_to_cart",
         description=(
-            "Add a dish to the authenticated user's cart. Repeated additions increment "
-            "the item quantity (max 50). Enforces closed-restaurant blocks, diet rules, "
-            "known allergen conflicts, and single-restaurant cart consistency unless "
-            "replace_cart=true. Never accepts client prices or user IDs."
+            "Add a dish to the authenticated user's cart using the exact dish_id returned by "
+            "get_menu (e.g. 'D0769' — NOT the dish display name) and optional exact "
+            "restaurant_id from search_restaurants (e.g. 'R031' — NOT the display name). "
+            "Repeated additions increment the item quantity (max 50). Enforces closed-restaurant "
+            "blocks, diet rules, known allergen conflicts, and single-restaurant cart consistency "
+            "unless replace_cart=true. Never accepts client prices or user IDs."
         ),
         annotations=ToolAnnotations(
             title="Add Dish to Cart",
@@ -382,10 +421,29 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         structured_output=False,
     )
     async def add_to_cart(
-        dish_id: Annotated[str, Field(min_length=1, max_length=32)],
+        dish_id: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=32,
+                description=(
+                    "Exact dish ID returned by get_menu (e.g. 'D0769'), NOT the dish display name."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
+        ],
         quantity: Annotated[int, Field(ge=1, le=50)] = 1,
         restaurant_id: Annotated[
-            str | None, Field(min_length=1, max_length=32), AfterValidator(_require_non_blank)
+            str | None,
+            Field(
+                min_length=1,
+                max_length=32,
+                description=(
+                    "Optional exact restaurant ID returned by search_restaurants (e.g. 'R031'), "
+                    "NOT the restaurant's display name. If provided, must match the dish's restaurant."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
         ] = None,
         replace_cart: bool = False,
     ) -> CallToolResult:
@@ -449,7 +507,19 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         structured_output=False,
     )
     async def preview_order(
-        address_id: Annotated[str | None, Field(min_length=1, max_length=64)] = None,
+        address_id: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=64,
+                description=(
+                    "Optional exact saved delivery address UUID owned by the caller. "
+                    "Omit to use the caller's default delivery address; never pass labels "
+                    "like 'home' or invent an address ID."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
+        ] = None,
     ) -> CallToolResult:
         payload: dict[str, Any] = {}
         if address_id is not None:
@@ -502,10 +572,34 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         structured_output=False,
     )
     async def place_order(
-        confirmation_id: Annotated[str, Field(min_length=10, max_length=128)],
+        confirmation_id: Annotated[
+            str,
+            Field(
+                min_length=10,
+                max_length=128,
+                description=(
+                    "Single-use confirmation ID issued by preview_order (never an order ID, "
+                    "dish ID, or restaurant ID). Never invent or guess a confirmation ID; in "
+                    "chat sessions where it is redacted as '[REDACTED]', keep '[REDACTED]' "
+                    "and the caller supplies the real ID out-of-band."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
+        ],
         user_confirmed: bool = False,
         user_reconfirmed: bool = False,
-        idempotency_key: Annotated[str | None, Field(min_length=1, max_length=128)] = None,
+        idempotency_key: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=128,
+                description=(
+                    "Optional caller-chosen non-blank idempotency key for safe retries of "
+                    "the same confirmation."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
+        ] = None,
     ) -> CallToolResult:
         # Never allow collapsing both high-value confirmations into one tool call.
         if user_confirmed and user_reconfirmed:
@@ -599,8 +693,10 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
     @mcp_server.tool(
         name="track_order",
         description=(
-            "Track a specific order by order_id (owner-only) or list the authenticated "
-            "user's recent orders when order_id is omitted. Never exposes another user's orders."
+            "Track a specific order using its exact case-sensitive order_id UUID returned by "
+            "place_order or track_order (owner-only; never a conf_* confirmation ID or "
+            "restaurant name), or omit order_id to list the authenticated user's recent "
+            "orders. Never exposes another user's orders."
         ),
         annotations=ToolAnnotations(
             title="Track Order",
@@ -612,7 +708,17 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
     )
     async def track_order(
         order_id: Annotated[
-            str | None, Field(min_length=1, max_length=64), AfterValidator(_require_non_blank)
+            str | None,
+            Field(
+                min_length=1,
+                max_length=64,
+                description=(
+                    "Optional exact case-sensitive order UUID returned by place_order or "
+                    "track_order (never a conf_* confirmation ID or restaurant name). "
+                    "Omit to list the authenticated user's recent orders."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
         ] = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0)] = 0,
@@ -638,8 +744,10 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         name="cancel_order",
         description=(
             "Cancel an eligible order owned by the authenticated user (placed/confirmed "
-            "statuses only). Repeated cancellation is idempotent. No refund system is "
-            "implemented; responses explicitly include refund_status='none_implemented'."
+            "statuses only) using its exact case-sensitive order_id UUID returned by "
+            "place_order or track_order (never a conf_* confirmation ID or restaurant name). "
+            "Repeated cancellation is idempotent. No refund system is implemented; responses "
+            "explicitly include refund_status='none_implemented'."
         ),
         annotations=ToolAnnotations(
             title="Cancel Order",
@@ -651,7 +759,18 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
         structured_output=False,
     )
     async def cancel_order(
-        order_id: Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_require_non_blank)],
+        order_id: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=64,
+                description=(
+                    "Exact case-sensitive order UUID returned by place_order or track_order "
+                    "(never a conf_* confirmation ID or restaurant name)."
+                ),
+            ),
+            AfterValidator(_require_non_blank),
+        ],
         reason: Annotated[str | None, Field(max_length=300)] = None,
     ) -> CallToolResult:
         safe_id = quote(order_id.strip(), safe="")

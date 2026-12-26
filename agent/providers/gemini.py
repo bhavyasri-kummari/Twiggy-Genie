@@ -16,8 +16,11 @@ Security properties:
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
+import weakref
 from collections.abc import Sequence
 from typing import Any
 
@@ -37,6 +40,11 @@ from agent.safety import scrub_secrets
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_MAX_ERROR_MESSAGE_LEN = 300
+_MAX_PER_ATTEMPT_TIMEOUT_SECONDS = 20.0
+_MAX_TIMEOUT_RETRIES = 1
+
+logger = logging.getLogger(__name__)
 
 
 def _to_response_object(raw_content: str) -> dict[str, Any]:
@@ -71,7 +79,10 @@ def _build_gemini_contents(messages: Sequence[LLMMessage]) -> list[dict[str, Any
                     "name": tc.name,
                     "args": tc.arguments if isinstance(tc.arguments, dict) else {},
                 }
-                parts.append({"functionCall": fc})
+                part: dict[str, Any] = {"functionCall": fc}
+                if isinstance(tc.thought_signature, str) and tc.thought_signature:
+                    part["thoughtSignature"] = tc.thought_signature
+                parts.append(part)
             if not parts:
                 parts.append({"text": ""})
             contents.append({"role": "model", "parts": parts})
@@ -159,6 +170,41 @@ class GeminiLLMProvider:
         self._timeout_seconds = timeout_seconds
         self._transport = transport
         self._call_counter = 0
+        # Loop-bound keep-alive clients avoid repeated DNS/TCP/TLS handshakes
+        # during multi-step tool turns without leaking closed loops across tests.
+        self._clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def _build_timeout(self) -> httpx.Timeout:
+        per_attempt = min(self._timeout_seconds, _MAX_PER_ATTEMPT_TIMEOUT_SECONDS)
+        conn_timeout = min(10.0, per_attempt)
+        return httpx.Timeout(
+            connect=conn_timeout,
+            read=per_attempt,
+            write=conn_timeout,
+            pool=conn_timeout,
+        )
+
+    def _get_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        client = self._clients.get(loop)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                transport=self._transport,
+                timeout=self._build_timeout(),
+            )
+            self._clients[loop] = client
+        return client
+
+    async def _reset_client(self) -> None:
+        loop = asyncio.get_running_loop()
+        stale = self._clients.pop(loop, None)
+        if stale is not None and not stale.is_closed:
+            try:
+                await stale.aclose()
+            except Exception:
+                pass
 
     def __repr__(self) -> str:
         return f"GeminiLLMProvider(model={self._model!r}, api_key=[REDACTED])"
@@ -177,6 +223,28 @@ class GeminiLLMProvider:
 
     def _scrub(self, text: str) -> str:
         return scrub_secrets(text, (self._api_key,))
+
+    def _extract_error_message(self, response: httpx.Response) -> str:
+        """Safely extract, scrub, and bound `error.message` from a JSON error response."""
+        try:
+            payload = response.json()
+        except Exception:
+            return ""
+        if not isinstance(payload, dict):
+            return ""
+        error_obj = payload.get("error")
+        if not isinstance(error_obj, dict):
+            return ""
+        raw_message = error_obj.get("message")
+        if not isinstance(raw_message, str):
+            return ""
+        normalized = " ".join(raw_message.split())
+        if not normalized:
+            return ""
+        scrubbed = self._scrub(normalized)
+        if len(scrubbed) > _MAX_ERROR_MESSAGE_LEN:
+            return f"{scrubbed[: _MAX_ERROR_MESSAGE_LEN - 3]}..."
+        return scrubbed
 
     def _endpoint_url(self) -> str:
         # API key is passed exclusively via the x-goog-api-key header, never in the URL.
@@ -239,7 +307,16 @@ class GeminiLLMProvider:
                     )
                 raw_id = fc.get("id")
                 call_id = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else self._next_call_id()
-                tool_calls.append(ToolCall(id=call_id, name=name.strip(), arguments=dict(args)))
+                raw_sig = part.get("thoughtSignature")
+                thought_signature = raw_sig if isinstance(raw_sig, str) and raw_sig else None
+                tool_calls.append(
+                    ToolCall(
+                        id=call_id,
+                        name=name.strip(),
+                        arguments=dict(args),
+                        thought_signature=thought_signature,
+                    )
+                )
             elif "text" in part:
                 raw_text = part["text"]
                 if not isinstance(raw_text, str):
@@ -296,22 +373,36 @@ class GeminiLLMProvider:
             "x-goog-api-key": self._api_key,
         }
 
-        try:
-            async with httpx.AsyncClient(
-                transport=self._transport,
-                timeout=self._timeout_seconds,
-            ) as client:
+        response: httpx.Response | None = None
+        per_attempt = min(self._timeout_seconds, _MAX_PER_ATTEMPT_TIMEOUT_SECONDS)
+        for attempt in range(_MAX_TIMEOUT_RETRIES + 1):
+            try:
+                client = self._get_client()
                 response = await client.post(
                     self._endpoint_url(),
                     headers=headers,
                     json=payload,
                 )
-        except httpx.TimeoutException as exc:
-            raise LLMProviderError("Gemini API request timed out.") from exc
-        except httpx.RequestError as exc:
-            raise LLMProviderError(
-                f"Gemini API network error ({type(exc).__name__})."
-            ) from exc
+                break
+            except httpx.TimeoutException as exc:
+                await self._reset_client()
+                if attempt < _MAX_TIMEOUT_RETRIES:
+                    logger.warning(
+                        "Gemini API attempt %d timed out after %.1fs; retrying once on a fresh connection (model=%s).",
+                        attempt + 1,
+                        per_attempt,
+                        self._model,
+                    )
+                    continue
+                raise LLMProviderError("Gemini API request timed out.") from exc
+            except httpx.RequestError as exc:
+                await self._reset_client()
+                raise LLMProviderError(
+                    f"Gemini API network error ({type(exc).__name__})."
+                ) from exc
+
+        if response is None:
+            raise LLMProviderError("Gemini API request timed out.")
 
         status = response.status_code
         if status in (401, 403):
@@ -319,8 +410,14 @@ class GeminiLLMProvider:
         if status == 429:
             raise LLMProviderError("Gemini API rate limit exceeded.")
         if status >= 500:
+            detail = self._extract_error_message(response)
+            if detail:
+                raise LLMProviderError(f"Gemini API server error (HTTP {status}): {detail}")
             raise LLMProviderError(f"Gemini API server error (HTTP {status}).")
         if status >= 400:
+            detail = self._extract_error_message(response)
+            if detail:
+                raise LLMProviderError(f"Gemini API request rejected (HTTP {status}): {detail}")
             raise LLMProviderError(f"Gemini API request rejected (HTTP {status}).")
 
         try:

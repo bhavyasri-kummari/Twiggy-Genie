@@ -70,6 +70,22 @@ def test_system_instruction_hierarchy_and_no_secrets() -> None:
     assert "REQUIRES_RECONFIRMATION: true" in prompt
     assert "MODEL-GENERATED TEXT" in prompt.upper()
     assert "INR 2,000" in prompt
+    assert "EXACT IDS ONLY" in prompt
+    for expected in (
+        "restaurant_id",
+        "dish_id",
+        "address_id",
+        "confirmation_id",
+        "order_id",
+        "[REDACTED]",
+        "case-sensitive",
+        "conf_*",
+        "never the restaurant's display name",
+        "never invent or reconstruct ids",
+        "track_order",
+        "without `order_id`",
+    ):
+        assert expected.lower() in prompt.lower(), f"Missing prompt guidance: {expected!r}"
     assert _FAKE_JWT not in prompt
     assert _FAKE_CONF not in prompt
 
@@ -157,6 +173,24 @@ def test_confirmation_gate_order_placement_and_two_step_rules() -> None:
         "user_confirmed": True,
         "user_reconfirmed": False,
     }
+
+    # 3b. Redacted placeholder '[REDACTED]' preserves out-of-band injection; guessed ID is blocked.
+    d_redacted = gate.evaluate(
+        ToolCall(id="c3b", name="place_order", arguments={"confirmation_id": "[REDACTED]"}),
+        approval_action="confirm",
+        client_confirmation_id=_FAKE_CONF,
+        pending_confirmation=_meta(quoted_total=450, requires_reconfirmation=False),
+    )
+    assert d_redacted.allowed
+    assert d_redacted.sanitized_arguments["confirmation_id"] == _FAKE_CONF
+
+    d_guessed = gate.evaluate(
+        ToolCall(id="c3c", name="place_order", arguments={"confirmation_id": "conf_guessed_fake_id_12345"}),
+        approval_action="confirm",
+        client_confirmation_id=_FAKE_CONF,
+        pending_confirmation=_meta(quoted_total=450, requires_reconfirmation=False),
+    )
+    assert not d_guessed.allowed and d_guessed.code == "CONFIRMATION_MISMATCH" and d_guessed.status_code == 409
 
     # 4. High-value order (> INR 2,000): step 1 allowed strictly with user_reconfirmed=False.
     hv_meta = _meta(quoted_total=2500, requires_reconfirmation=True)

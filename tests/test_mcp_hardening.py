@@ -733,7 +733,12 @@ def test_mcp_rejects_whitespace_only_restaurant_and_order_ids(tmp_path: Path) ->
                 cases = [
                     ("get_menu", {"restaurant_id": "   "}),
                     ("get_menu", {"restaurant_id": "\t\n"}),
+                    ("add_to_cart", {"dish_id": "   "}),
+                    ("add_to_cart", {"dish_id": "\t\n"}),
                     ("add_to_cart", {"dish_id": "D0001", "restaurant_id": "   "}),
+                    ("preview_order", {"address_id": "   "}),
+                    ("place_order", {"confirmation_id": " " * 12}),
+                    ("place_order", {"confirmation_id": "conf_valid_length_0123456789", "idempotency_key": "   "}),
                     ("track_order", {"order_id": "   "}),
                     ("track_order", {"order_id": "\t"}),
                     ("cancel_order", {"order_id": "   "}),

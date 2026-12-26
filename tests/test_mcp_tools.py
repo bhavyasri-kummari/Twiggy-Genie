@@ -144,6 +144,60 @@ def test_exact_eight_tools_and_strict_schemas(tmp_path: Path) -> None:
         schema = tool.input_schema
         assert schema.get("additionalProperties") is False, f"{tool.name} must forbid extra properties"
 
+    by_name = {t.name: t for t in tools}
+
+    # search_restaurants canonical filter descriptions
+    sr_props = by_name["search_restaurants"].input_schema["properties"]
+    assert "Bengaluru" in sr_props["city"].get("description", "")
+    assert "Biryani" in sr_props["cuisine"].get("description", "")
+    assert "description" in sr_props["query"].get("description", "").lower()
+
+    # get_menu exact restaurant_id description (preserved)
+    get_menu_tool = by_name["get_menu"]
+    assert "restaurant_id" in (get_menu_tool.description or "")
+    assert "display name" in (get_menu_tool.description or "").lower()
+    rid_prop = get_menu_tool.input_schema["properties"]["restaurant_id"]
+    rid_desc = rid_prop.get("description", "")
+    assert "R031" in rid_desc
+    assert "search_restaurants" in rid_desc
+    assert "display name" in rid_desc.lower()
+
+    # add_to_cart exact dish_id & optional restaurant_id descriptions
+    atc_tool = by_name["add_to_cart"]
+    assert "dish_id" in (atc_tool.description or "")
+    atc_props = atc_tool.input_schema["properties"]
+    assert "D0769" in atc_props["dish_id"].get("description", "")
+    assert "display name" in atc_props["dish_id"].get("description", "").lower()
+    assert "R031" in atc_props["restaurant_id"].get("description", "")
+    assert "display name" in atc_props["restaurant_id"].get("description", "").lower()
+
+    # preview_order optional address_id description
+    po_addr_desc = by_name["preview_order"].input_schema["properties"]["address_id"].get("description", "")
+    assert "default delivery address" in po_addr_desc.lower()
+    assert "uuid" in po_addr_desc.lower()
+
+    # place_order confirmation_id & idempotency_key descriptions
+    place_props = by_name["place_order"].input_schema["properties"]
+    conf_desc = place_props["confirmation_id"].get("description", "")
+    assert "preview_order" in conf_desc
+    assert "[REDACTED]" in conf_desc
+    assert "never invent" in conf_desc.lower()
+    assert "idempotency" in place_props["idempotency_key"].get("description", "").lower()
+
+    # track_order & cancel_order exact case-sensitive order_id UUID descriptions
+    track_tool = by_name["track_order"]
+    track_oid_desc = track_tool.input_schema["properties"]["order_id"].get("description", "")
+    assert "case-sensitive" in track_oid_desc.lower()
+    assert "uuid" in track_oid_desc.lower()
+    assert "conf_*" in track_oid_desc
+    assert "omit" in track_oid_desc.lower()
+
+    cancel_tool = by_name["cancel_order"]
+    cancel_oid_desc = cancel_tool.input_schema["properties"]["order_id"].get("description", "")
+    assert "case-sensitive" in cancel_oid_desc.lower()
+    assert "uuid" in cancel_oid_desc.lower()
+    assert "conf_*" in cancel_oid_desc
+
 
 def test_end_to_end_all_eight_tools_via_official_mcp_client(tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.INFO)

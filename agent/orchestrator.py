@@ -150,7 +150,12 @@ def _sanitized_tool_call_for_history(
         extra_secrets=extra_secrets,
         strip_confirmation_id=True,
     )
-    return ToolCall(id=tc.id, name=tc.name, arguments=safe_args)
+    return ToolCall(
+        id=tc.id,
+        name=tc.name,
+        arguments=safe_args,
+        thought_signature=tc.thought_signature,
+    )
 
 
 class AgentOrchestrator:
@@ -162,14 +167,16 @@ class AgentOrchestrator:
         provider: LLMProvider,
         settings: Settings,
         confirmation_gate: ConfirmationGate | None = None,
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float | None = None,
     ) -> None:
         self._provider = provider
         self._settings = settings
         self._confirmation_gate = confirmation_gate or ConfirmationGate(
             reconfirmation_threshold_inr=settings.reconfirmation_threshold_inr
         )
-        self._timeout_seconds = timeout_seconds
+        self._timeout_seconds = (
+            float(timeout_seconds) if timeout_seconds is not None else float(settings.llm_timeout_seconds)
+        )
 
     async def run_turn(
         self,
@@ -273,6 +280,12 @@ class AgentOrchestrator:
                             timeout=self._timeout_seconds,
                         )
                     except TimeoutError:
+                        logger.warning(
+                            "LLM provider timed out after %.1fs (turn=%d, provider=%s)",
+                            self._timeout_seconds,
+                            _turn + 1,
+                            self._provider.provider_name,
+                        )
                         return _result(
                             "The assistant timed out while generating a response. Please try again.",
                             halted_reason="provider_timeout",
@@ -418,6 +431,55 @@ class AgentOrchestrator:
                                     blocked_by_gate=True,
                                     error_code=cart_decision.code,
                                     status_code=cart_decision.status_code,
+                                )
+                            )
+                            framed = frame_untrusted_tool_output(
+                                tool_name=tc.name,
+                                payload=err_payload,
+                                is_error=True,
+                                extra_secrets=tuple(secrets_list),
+                            )
+                            messages.append(
+                                LLMMessage(
+                                    role="tool",
+                                    tool_call_id=tc.id,
+                                    tool_name=tc.name,
+                                    content=framed.json_text,
+                                )
+                            )
+                            continue
+
+                        # 3.5. Prevent preview_order from invalidating an active approved confirmation.
+                        if (
+                            tc.name == "preview_order"
+                            and approval_action in {"confirm", "reconfirm"}
+                            and isinstance(client_confirmation_id, str)
+                            and client_confirmation_id.strip()
+                        ):
+                            gate_msg = (
+                                "Do not call preview_order during an active confirmation or "
+                                "reconfirmation turn because it would invalidate the caller's "
+                                "approved confirmation. Call place_order directly using "
+                                "confirmation_id='[REDACTED]'."
+                            )
+                            _add_notice(gate_msg)
+                            err_payload = {
+                                "ok": False,
+                                "error": {
+                                    "code": "PREVIEW_BLOCKED_DURING_CONFIRMATION",
+                                    "category": "conflict",
+                                    "message": gate_msg,
+                                    "status_code": 409,
+                                },
+                            }
+                            tool_trace.append(
+                                ToolTraceEntry(
+                                    tool_call_id=tc.id,
+                                    name=tc.name,
+                                    is_error=True,
+                                    blocked_by_gate=True,
+                                    error_code="PREVIEW_BLOCKED_DURING_CONFIRMATION",
+                                    status_code=409,
                                 )
                             )
                             framed = frame_untrusted_tool_output(

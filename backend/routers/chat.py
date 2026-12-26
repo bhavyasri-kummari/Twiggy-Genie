@@ -275,7 +275,11 @@ async def chat(
         mcp_url=mcp_url,
         asgi_app=request.app,
     )
-    orchestrator = AgentOrchestrator(provider=provider, settings=settings)
+    orchestrator = AgentOrchestrator(
+        provider=provider,
+        settings=settings,
+        timeout_seconds=settings.llm_timeout_seconds,
+    )
 
     result = await orchestrator.run_turn(
         user_text=body.message,

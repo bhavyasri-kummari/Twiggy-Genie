@@ -833,3 +833,256 @@ def test_mock_provider_m7b2_multi_restaurant_matching_and_pagination() -> None:
         assert r_page2.tool_calls[0].arguments["city"] == "Mumbai"
 
     asyncio.run(_run())
+
+
+def test_gemini_thought_signature_parse_serialize_and_history_preservation() -> None:
+    """Preserve `thoughtSignature` on functionCall parts without touching args or losing sanitization."""
+    import httpx
+
+    from agent.orchestrator import _sanitized_tool_call_for_history
+
+    fake_key = "AIzaFakeThoughtSigKeyMustNeverLeak12345"
+    sig_value = "sig_opaque_thought_token_abc123"
+    captured_requests: list[httpx.Request] = []
+
+    responses = [
+        httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "role": "model",
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "id": "fc_sig_1",
+                                        "name": "search_restaurants",
+                                        "args": {
+                                            "city": "Hyderabad",
+                                            "thoughtSignature": "decoy_inside_args_ignore",
+                                        },
+                                    },
+                                    "thoughtSignature": sig_value,
+                                },
+                                {
+                                    "functionCall": {
+                                        "id": "fc_nosig_2",
+                                        "name": "view_cart",
+                                        "args": {},
+                                    },
+                                },
+                            ],
+                        },
+                        "finishReason": "STOP",
+                    }
+                ]
+            },
+        ),
+        httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {"role": "model", "parts": [{"text": "Done."}]},
+                        "finishReason": "STOP",
+                    }
+                ]
+            },
+        ),
+    ]
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return responses[len(captured_requests) - 1]
+
+    provider = GeminiLLMProvider(api_key=fake_key, transport=httpx.MockTransport(_handler))
+
+    async def _run() -> None:
+        # 1. Parse functionCall with and without thoughtSignature.
+        r1 = await provider.generate(
+            system_instruction="sys",
+            messages=(LLMMessage(role="user", content="find food"),),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert len(r1.tool_calls) == 2
+        assert r1.tool_calls[0].thought_signature == sig_value
+        assert r1.tool_calls[1].thought_signature is None
+
+        # Ensure decoy inside args is never treated as thought_signature when part omits it.
+        decoy_tc = ToolCall(
+            id="fc_decoy",
+            name="search_restaurants",
+            arguments={"city": "Pune", "confirmation_id": "conf_secret_999", "note": fake_key},
+            thought_signature=sig_value,
+        )
+        sanitized = _sanitized_tool_call_for_history(decoy_tc, extra_secrets=(fake_key,))
+        assert sanitized.thought_signature == sig_value
+        assert sanitized.arguments["confirmation_id"] == "[REDACTED]"
+        assert "conf_secret_999" not in json.dumps(sanitized.arguments)
+        assert sanitized.arguments["note"] == "[REDACTED]"
+        assert fake_key not in json.dumps(sanitized.arguments)
+
+        # Existing ToolCall constructors without thought_signature remain compatible.
+        legacy_tc = ToolCall(id="legacy_1", name="view_cart", arguments={})
+        assert legacy_tc.thought_signature is None
+        sanitized_legacy = _sanitized_tool_call_for_history(legacy_tc, extra_secrets=())
+        assert sanitized_legacy.thought_signature is None
+
+        # 2. Serialize thoughtSignature back onto the same part (not inside functionCall) and omit when absent.
+        r2 = await provider.generate(
+            system_instruction="sys",
+            messages=(
+                LLMMessage(role="user", content="find food"),
+                LLMMessage(role="assistant", tool_calls=(sanitized, sanitized_legacy)),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="fc_decoy",
+                    tool_name="search_restaurants",
+                    content=json.dumps({"items": []}),
+                ),
+            ),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert r2.content == "Done."
+
+    asyncio.run(_run())
+
+    assert len(captured_requests) == 2
+    sent_body = json.loads(captured_requests[1].content.decode("utf-8"))
+    model_parts = sent_body["contents"][1]["parts"]
+    assert len(model_parts) == 2
+    assert model_parts[0]["thoughtSignature"] == sig_value
+    assert "thoughtSignature" not in model_parts[0]["functionCall"]
+    assert "thoughtSignature" not in model_parts[0]["functionCall"]["args"]
+    assert "thoughtSignature" not in model_parts[1]
+    assert "thoughtSignature" not in model_parts[1]["functionCall"]
+
+
+def test_gemini_thought_signature_ignored_when_only_in_args() -> None:
+    """`_parse_response()` must never read `thoughtSignature` from `functionCall.args`."""
+    import httpx
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "role": "model",
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "id": "fc_arg_only",
+                                        "name": "search_restaurants",
+                                        "args": {"thoughtSignature": "should_not_be_extracted"},
+                                    }
+                                }
+                            ],
+                        },
+                        "finishReason": "STOP",
+                    }
+                ]
+            },
+        )
+
+    provider = GeminiLLMProvider(
+        api_key="AIzaFakeArgOnlySecretKey1234567890",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    async def _run() -> None:
+        resp = await provider.generate(
+            system_instruction="sys",
+            messages=(LLMMessage(role="user", content="hi"),),
+            tools=_ALL_TOOL_DEFS,
+        )
+        assert resp.tool_calls[0].thought_signature is None
+
+    asyncio.run(_run())
+
+
+def test_gemini_http_error_diagnostics_sanitized_and_bounded() -> None:
+    """Extract safe bounded `error.message` for 400/500 while scrubbing keys and preserving 401/403/429."""
+    import httpx
+
+    fake_key = "AIzaFakeHttpDiagKeyMustNeverLeak987654"
+
+    def _make_provider(resp: httpx.Response) -> GeminiLLMProvider:
+        return GeminiLLMProvider(
+            api_key=fake_key,
+            transport=httpx.MockTransport(lambda _r, ro=resp: ro),
+        )
+
+    async def _call(p: GeminiLLMProvider) -> str:
+        with pytest.raises(LLMProviderError) as exc_info:
+            await p.generate(
+                system_instruction="sys",
+                messages=(LLMMessage(role="user", content="hi"),),
+                tools=(),
+            )
+        err_text = str(exc_info.value)
+        assert fake_key not in err_text
+        assert "x-goog-api-key" not in err_text.lower()
+        return err_text
+
+    async def _run() -> None:
+        # 1. HTTP 400 with JSON error.message containing fake API key -> useful sanitized message.
+        err_400 = await _call(
+            _make_provider(
+                httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "code": 400,
+                            "message": f"Function call missing thoughtSignature near {fake_key}",
+                            "status": "INVALID_ARGUMENT",
+                        }
+                    },
+                )
+            )
+        )
+        assert "HTTP 400" in err_400
+        assert "Function call missing thoughtSignature" in err_400
+        assert fake_key not in err_400
+
+        # 2. HTTP 400 with overly long error.message -> truncated cleanly.
+        err_long = await _call(
+            _make_provider(
+                httpx.Response(
+                    400,
+                    json={"error": {"message": "bad input " * 80}},
+                )
+            )
+        )
+        assert len(err_long) < 360
+        assert err_long.endswith("...")
+
+        # 3. HTTP 400 with non-JSON raw body -> never leaks raw response text.
+        err_raw = await _call(
+            _make_provider(
+                httpx.Response(400, text=f"RAW_INTERNAL_TRACE {fake_key} secret_dump")
+            )
+        )
+        assert "RAW_INTERNAL_TRACE" not in err_raw
+        assert "secret_dump" not in err_raw
+        assert err_raw == "Gemini API request rejected (HTTP 400)."
+
+        # 4. Preserve exact generic messages for 401, 403, and 429 even if JSON contains details.
+        for status_code, expected in (
+            (401, "Gemini API authentication failed."),
+            (403, "Gemini API authentication failed."),
+            (429, "Gemini API rate limit exceeded."),
+        ):
+            err_msg = await _call(
+                _make_provider(
+                    httpx.Response(
+                        status_code,
+                        json={"error": {"message": f"Detailed secret {fake_key}"}},
+                    )
+                )
+            )
+            assert err_msg == expected
+
+    asyncio.run(_run())

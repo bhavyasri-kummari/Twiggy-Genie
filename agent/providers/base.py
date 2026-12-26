@@ -37,6 +37,7 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
+    thought_signature: str | None = None
 
 
 @dataclass(frozen=True)

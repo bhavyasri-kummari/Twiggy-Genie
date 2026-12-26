@@ -420,3 +420,37 @@ def test_gemini_end_to_end_guardrails_injection_consent_and_reconfirmation(
         assert FAKE_GEMINI_KEY not in caplog.text
         assert conf_id not in caplog.text
         assert tok not in caplog.text
+
+
+def test_gemini_retries_once_on_transient_timeout() -> None:
+    """A transient first-attempt ReadTimeout resets the client and succeeds on retry."""
+    attempts = {"count": 0}
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise httpx.ReadTimeout("transient stall")
+        return _mock_json_response(
+            200,
+            {
+                "candidates": [
+                    {
+                        "content": {"role": "model", "parts": [{"text": "Recovered cleanly."}]},
+                        "finishReason": "STOP",
+                    }
+                ]
+            },
+        )
+
+    provider = GeminiLLMProvider(api_key=FAKE_GEMINI_KEY, transport=httpx.MockTransport(_handler))
+
+    async def _run() -> None:
+        resp = await provider.generate(
+            system_instruction="sys",
+            messages=(LLMMessage(role="user", content="hello"),),
+            tools=(),
+        )
+        assert resp.content == "Recovered cleanly."
+        assert attempts["count"] == 2
+
+    asyncio.run(_run())

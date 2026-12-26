@@ -30,7 +30,11 @@ def create_llm_provider(settings: Settings) -> LLMProvider:
                 "LLM_PROVIDER='gemini' requires GEMINI_API_KEY to be set in the environment."
             )
         model = (settings.gemini_model or settings.llm_model or DEFAULT_GEMINI_MODEL).strip()
-        return GeminiLLMProvider(api_key=api_key, model=model)
+        return GeminiLLMProvider(
+            api_key=api_key,
+            model=model,
+            timeout_seconds=settings.llm_timeout_seconds,
+        )
 
     if provider == "none":
         raise LLMProviderNotConfiguredError(
