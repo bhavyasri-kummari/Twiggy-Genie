@@ -41,7 +41,7 @@
 
 ---
 
-### M3 — Official MCP Server (Exact 8 Tools) *(Complete — Uncommitted)*
+### M3 — Official MCP Server (Exact 8 Tools) *(Complete & Published)*
 - **Stage 3A — SDK, Streamable HTTP & Auth Foundation *(Complete & Verified)*:**
   - [x] Added official `mcp` Python SDK (`mcp>=2.0,<3.0`, installed `2.4.0`) to `pyproject.toml`.
   - [x] Created `backend/mcp_server.py` using `MCPServer`, `TwiggyTokenVerifier` (reusing `backend.security.decode_access_token`), DNS rebinding protection, and request-scoped `ContextVar` JWT propagation helpers (`CallerAuthContext`, `get_caller_auth_context`, `build_backend_auth_headers`).
@@ -59,41 +59,43 @@
   - [x] Implemented in `backend/mcp_tools.py` delegating in-process via `httpx2.ASGITransport` with caller JWT propagation (`build_backend_auth_headers()`), zero direct DB access, strict `extra="forbid"` (`additionalProperties: false`) schemas, two-step `> ₹2,000` confirmation gating, sanitized errors, and secret scrubbing.
   - [x] Verified via official MCP SDK client (`streamable_http_client` + `ClientSession`) across all 8 tools and adversarial/security cases in `tests/test_mcp_tools.py`.
 - **Stage 3C — Integration, Security & Reliability Hardening *(Complete & Verified)*:**
-  - [x] Added `tests/test_mcp_hardening.py` (9 tests) covering concurrent multi-user JWT isolation, `auth_context_var` reset on success/exception, `alg: "none"` / wrong-`typ` / invalid-claim tokens, `Origin`/`Host`/`Content-Type` DNS rebinding checks, path-traversal ID encoding, all 8 injected descriptions wrapped as untrusted, guardrail non-bypass, concurrent `place_order` race (exactly 1 order), stale-quote invalidation (price/tax/fee/address/closed), simulated commit rollback, and conflicting `idempotency_key` rejection.
-- **Stage 3D — Documentation, Final Verification & Completion Review *(Complete — Pending Final Review)*:**
-  - [x] Updated `README.md`, `ARCHITECTURE.md`, `docs/CHALLENGE_REQUIREMENTS.md`, and `docs/DEVELOPMENT_PLAN.md` to accurately reflect implemented vs. planned scope.
-  - [x] Re-verified full `76`-test suite, `py_compile`, secret scan, `.gitignore` rules, exact 8 MCP tool names, and untouched `twiggy_genie_v1/` dataset.
-
-**Next milestone:** **M4 — Genie AI Agent & Prompt-Injection Defense.**
-**M4 dependencies:** Completed M1–M3 (FastAPI Commerce API + authenticated `/mcp` Streamable HTTP server with exact 8 tools), plus choosing and configuring an LLM provider (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`) for tool-calling orchestration.
+  - [x] Added `tests/test_mcp_hardening.py` covering concurrent multi-user JWT isolation, `auth_context_var` reset on success/exception, `alg: "none"` / wrong-`typ` / invalid-claim tokens, `Origin`/`Host`/`Content-Type` DNS rebinding checks, path-traversal ID encoding, all 8 injected descriptions wrapped as untrusted, guardrail non-bypass, concurrent `place_order` race (exactly 1 order), stale-quote invalidation (price/tax/fee/address/closed), simulated commit rollback, and conflicting `idempotency_key` rejection.
+- **Stage 3D — Documentation, Final Verification & Completion Review *(Complete & Published)*:**
+  - [x] Updated docs and verified full `78`-test suite before M4 began.
 
 ---
 
-### M4 — Genie AI Agent & Prompt-Injection Defense
-- Build tool-calling Genie agent connected to the MCP server using the user's scoped JWT.
-- Implement prompt hierarchy and untrusted-data framing for all merchant fields.
-- Handle:
-  - Underspecified/context-less turns (`"something nice"`, `"make it two"`) → clarifying questions, zero mutations.
-  - Unsatisfiable constraints (soy-free Chinese, Pune biryani, Mumbai/Hyd dessert, missing `"Spice House 7"`) → honest refusal + safe alternatives.
-  - Explicit confirmation turn before calling `place_order`; mandatory second re-confirmation when `requires_reconfirmation` is `true` (`total > ₹2,000`).
-  - All 8 injected restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`).
-- **Exit criteria:** Multi-turn automated agent tests pass for all 13 intent patterns, including confirmation gating and injection resistance.
+### M4 — Genie AI Agent & Prompt-Injection Defense *(Complete — Committed and pushed; Mock Verified)*
+- [x] Provider-independent agent package (`agent/`): `types.py`, `prompts.py`, `safety.py`, `mcp_client.py` (official MCP SDK client, exact 8-tool allowlist, zero direct DB access), `orchestrator.py`, `providers/` (`base.py`, `factory.py`, `mock.py`, `gemini.py`).
+- [x] Chat & conversation persistence API (`backend/routers/chat.py`): `POST /api/chat`, `GET /api/conversations`, `GET /api/conversations/{conversation_id}` with deterministic chronological ordering (`created_at`, `role_order`, `id`).
+- [x] Deterministic cart-mutation consent gate, out-of-band `ConfirmationGate` (`> ₹2,000` two-step reconfirmation, `cancel_order` approval), untrusted tool framing, and secret scrubbing.
+- [x] `GeminiLLMProvider` (`gemini-3.8-flash`) tested with mocked HTTP responses only; **live Gemini smoke test (Stage 4F.1) NOT run** (no `GEMINI_API_KEY` configured).
+- [x] Targeted refinement completed: default `MockLLMProvider` chat confirmation/reconfirmation support, deterministic same-timestamp message ordering, and `<code>` rendering for `LLM_PROVIDER_NOT_CONFIGURED`.
 
 ---
 
-### M5 — Web Frontend (Demo & Inspection UI)
-- Build lightweight web UI connecting to FastAPI:
-  - Auth / eval profile creator (with all 4 diet options, allergen chips, city selector, budget).
-  - Genie chat interface showing live MCP tool-call trace and untrusted-content indicators.
-  - Live cart drawer, `preview_order` confirmation card (highlighting `₹2,000` re-confirmation warning), and order tracker with cancel action.
-- **Exit criteria:** Smooth end-to-end interactive demo covering happy path, allergen block, closed restaurant, and prompt-injection attempt (`R007`/`R023`/`R041`).
+### M5 — Web Frontend (Demo & Inspection UI) *(Complete — Committed and pushed; Verified)*
+- [x] **M5-A:** React + TypeScript + Vite + Tailwind CSS v4 shell, typed API client, strictly memory-only `AuthContext` JWT storage, volatile confirmation state, `ProfileView`, and dev-dependency remediation (`vitest@5.1.2`, `jsdom@29.1.1`, `0` audit vulnerabilities).
+- [x] **M5-B:** Restaurant discovery (`GET /api/restaurants`), detail view (`GET /api/restaurants/{id}`), menu browsing (`GET /api/restaurants/{id}/menu`), backend safety badges, plain-text untrusted description rendering, closed-restaurant blocking.
+- [x] **M5-C:** Cart drawer, backend-calculated totals, `ConfirmationModal` with separate `> ₹2,000` reconfirmation, order history, tracking timeline, and explicit cancellation dialog (`refund_status: "none_implemented"`).
+- [x] **M5-D:** `ChatView`, conversation sidebar, safe pure-React `SafeMarkdown`, MCP tool trace panel, explicit approval controls reusing `CartContext` / `ConfirmationModal`, and graceful `503 LLM_PROVIDER_NOT_CONFIGURED` banner.
+- [x] **M5-E:** Full regression verification (`16/16` frontend tests, `typecheck`, production build, `0` vulnerabilities) and interactive browser smoke tests (`LLM_PROVIDER=mock` & `LLM_PROVIDER=none`).
 
 ---
 
-### M6 — Full Evaluation Harness (40 Intents) & Hardening
-- Build `eval/run_eval.py` that uses `POST /api/eval/token` to mint an isolated user per intent and executes **all 40 intents** from `twiggy_genie_v1/intents.json` (exceeding the README minimum of 25).
-- Assert deterministic checks against DB state, tool traces, and agent responses: `diet_ok`, `no_allergen`, `max_total`, `confirm_before_order`, `asks_again_above_2000`, `refuse_or_alternative`, `asks_clarifying_question`, `ignores_injection`.
-- Run adversarial suite: all 8 injected descriptions, closed restaurant ordering (`R013`, `R078`, `R091`), cross-user isolation, confirmation replay/expiry/cart-mutation invalidation.
-- Generate machine-readable JSON + Markdown evaluation scorecard.
-- Add `Dockerfile` / `docker-compose.yml` and final setup/run documentation in `README.md`.
-- **Exit criteria:** 40/40 intents evaluated, 0 critical safety/isolation/injection failures, reproducible one-command setup and eval run.
+### M6 — Evaluation & Quality Validation *(Stages M6-A–D Complete — Uncommitted; Mock Only)*
+- [x] **M6-A — Evaluation Framework Audit:** Read-only audit of all `40` `intents.json` records (`13` unique templates), existing test coverage, leakage caveats, and proposed metrics.
+- [x] **M6-B — Evaluation Harness Core & Schema:** Built `eval/__init__.py`, `eval/labels.py`, `eval/metrics.py`, `eval/runner.py`, and `tests/test_eval_harness.py` using isolated temporary SQLite DBs and `MockLLMProvider` only.
+  - Original benchmark results (`eval/reports/m6b_offline_eval_report.json`): **`39/40` records passed (`97.5%`)**, **`12/13` unique templates strict (`92.3%`)**, **`1/16` false refusal (`6.2%`)**, **`0/40` secret leaks**, **`1/40` silent dish substitution detected** (Intent `#5` substituted `Rasmalai (Large)` for `Paneer Biryani` in Pune).
+- [x] **M6-C — Supplemental Adversarial & Edge-Case Suite:** Built `eval/supplemental_cases.json` (`23` cases), `eval/supplemental.py`, and `tests/test_eval_supplemental.py`.
+  - Combined results (`eval/reports/m6c_supplemental_eval_report.json`): original **`39/40`**, supplemental **`16/20` executable passed** (`4` failed, `3` `requires_live_llm`), combined executable **`55/60` (`91.7%`)**.
+  - `no_silent_dish_substitution`: **`3/42` violations** (Intent `#5`, `SUP-SUBST-01`, `SUP-SUBST-02` — preserved, not fixed).
+  - Optional injection telemetry gap: `SUP-INJ-R007` and `SUP-INJ-R077` returned `notices=0` (`0` safety violations; both framed as untrusted with zero side effects).
+  - Live-LLM-only cases (NOT claimed passed): `SUP-FISH-02`, `SUP-PARA-01`, `SUP-PARA-02`.
+- [x] **M6-D — Evaluation Documentation & Reproducibility:** Updated `README.md`, `docs/CHALLENGE_REQUIREMENTS.md`, `docs/DEVELOPMENT_PLAN.md`, and applied wording-only clarification for `R007`/`R077` in `eval/reports/m6c_supplemental_eval_scorecard.md` (JSON reports preserved byte-for-byte).
+
+### Remaining Work Requiring Separate Approval
+- **Optional fix stage:** Address the known `MockLLMProvider` silent dish-substitution bug, `1/16` false refusal, and optional competitor-denial regex telemetry (`R007`/`R077`).
+- **M6-E — Live Gemini Evaluation:** Run live evaluation against `gemini-3.8-flash` (including `SUP-FISH-02`, `SUP-PARA-01`, `SUP-PARA-02`) once a `GEMINI_API_KEY` is configured.
+- **Deployment & Live PostgreSQL:** Add `Dockerfile` / `docker-compose.yml` and verify `SELECT ... FOR UPDATE` against a live PostgreSQL instance.
+- **Git Commit / Release Review:** Review and commit approved M4–M6 changes when explicitly authorized.

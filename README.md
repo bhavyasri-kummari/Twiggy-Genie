@@ -10,9 +10,11 @@ Twiggy Genie enforces dietary safety, allergen boundaries, closed-restaurant blo
 
 | Component | Status | Summary |
 |---|---|---|
-| **1. FastAPI Commerce API & Database Layer (M1–M2)** | **Complete & Verified** | SQLAlchemy 2.0 (SQLite default, PostgreSQL compatible), idempotent seeding (`120` restaurants, `3,000` dishes, `3,133` allergen tags), explicit migrations, JWT auth, `14` OpenAPI REST paths (`17` HTTP operations) covering discovery, menus, cart, preview, confirm, atomic placement, tracking, and cancellation. |
+| **1. FastAPI Commerce API & Database Layer (M1–M2)** | **Complete & Verified** | SQLAlchemy 2.0 (SQLite default, PostgreSQL compatible), idempotent seeding (`120` restaurants, `3,000` dishes, `3,133` allergen tags), explicit migrations, JWT auth, `17` OpenAPI REST paths (`20` HTTP operations) covering discovery, menus, cart, preview, confirm, atomic placement, tracking, cancellation, chat, and conversation history. |
 | **2. Official MCP Server (M3 — Stages 3A–3D)** | **Complete & Verified** | Official `mcp` Python SDK (`2.4.0`) mounted via stateless Streamable HTTP at `/mcp`, Bearer JWT verification, request-scoped caller JWT propagation, DNS rebinding protection, and the exact `8` mandatory challenge tools delegating in-process to `/api/*` with zero direct DB access. |
-| **3. Genie AI Agent, Web Frontend & Eval Harness (M4–M6)** | **Not Implemented Yet** | M4 (tool-calling AI agent & injection defense), M5 (React + Vite + Tailwind demo UI), M6 (`eval/run_eval.py` 40-intent runner & Docker deployment) are planned next. |
+| **3. Genie AI Agent & Chat API (M4 — Stages 4A–4F)** | **Complete (Mock Verified; Live Gemini Unverified)** | Bounded `AgentOrchestrator` over official MCP client, instruction hierarchy & untrusted-data framing, cart consent & `ConfirmationGate`, `MockLLMProvider` (zero-key), `GeminiLLMProvider` (`gemini-3.8-flash`, mocked-API tests only — no local `GEMINI_API_KEY` configured), and `POST /api/chat` + conversation history APIs. |
+| **4. React Demo Web Frontend (M5 — Stages M5-A–E)** | **Complete & Verified** | React + TypeScript + Vite + Tailwind CSS v4 frontend with memory-only JWTs and volatile confirmation IDs, restaurant/menu browsing, cart drawer, two-step `> ₹2,000` confirmation modal, order tracking/cancellation, Genie chat with tool traces, and graceful `503` unconfigured-LLM UX. |
+| **5. Offline Evaluation Harness (M6 — Stages M6-A–D)** | **Complete (Mock Only)** | Isolated read-only evaluation suite (`eval/`) covering all `40` `intents.json` records (`13` unique templates) and `23` supplemental adversarial/edge-case scenarios. Verifies pipeline wiring and deterministic guardrails — **not** genuine LLM accuracy. |
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md), [docs/CHALLENGE_REQUIREMENTS.md](docs/CHALLENGE_REQUIREMENTS.md), and [docs/DATASET_AUDIT.md](docs/DATASET_AUDIT.md) for details.
 
@@ -61,7 +63,7 @@ All configuration keys defined in `.env.example` and `backend/config.py`:
 - **HTTP & Availability:** `CORS_ALLOW_ORIGINS` (empty = deny cross-origin by default; `*` forbidden in production), `ENFORCE_OPEN_HOURS` (`false`; `is_open` authoritative by default; set `true` to also enforce `open_hours`, including cross-midnight `18:00-02:00`).
 - **Pricing, Tax, ETA & Confirmations:** `CONFIRMATION_TTL_MINUTES` (`10`), `RECONFIRMATION_THRESHOLD_INR` (`2000`), `DELIVERY_FEE_TIERS` (`3:25,7:40,12:60,inf:80`), `TAX_RATE_PERCENT` (`0.0`, applied to subtotal and rounded `ROUND_HALF_UP` to integer INR), `AVG_DELIVERY_SPEED_KMPH` (`20.0`), `MIN_TRAVEL_MINUTES` (`5`), `TRAFFIC_MULTIPLIER` (`1.2`).
 - **MCP Server:** `MCP_TRANSPORT` (`streamable-http`; `stdio` accepted by config but not yet wired), `MCP_HOST` (`127.0.0.1`), `MCP_PORT` (`8001` config placeholder; mounted inside FastAPI on the main Uvicorn port), `MCP_PATH` (`/mcp`), `MCP_ISSUER_URL` (`http://127.0.0.1:8000`), `MCP_ALLOWED_HOSTS` (defaults to `127.0.0.1:*,localhost:*,[::1]:*`), `MCP_ALLOWED_ORIGINS` (defaults to `http://127.0.0.1:*,http://localhost:*,http://[::1]:*`).
-- **LLM Placeholder (unused until M4):** `LLM_PROVIDER` (`none`), `LLM_MODEL` (empty), `LLM_API_KEY` (empty).
+- **LLM Configuration:** `LLM_PROVIDER` (`none` by default; supports `mock`, `gemini`, `openai` stub), `LLM_MODEL` (optional override), `LLM_API_KEY` (empty), `GEMINI_API_KEY` (empty), `GEMINI_MODEL` (`gemini-3.8-flash`), `LLM_MAX_TOOL_CALLS` (`8`), `LLM_MAX_TURNS` (`6`).
 
 ---
 
@@ -151,16 +153,70 @@ Run it from Windows CMD with `.venv312\Scripts\python.exe smoke_mcp.py`.
 | `POST` / `GET` | `/api/orders` | Bearer JWT | Atomic order placement / list caller's orders |
 | `GET` | `/api/orders/{order_id}` | Bearer JWT | Track caller's order |
 | `POST` | `/api/orders/{order_id}/cancel` | Bearer JWT | Idempotent cancel for `placed`/`confirmed` orders (returns `refund_status: "none_implemented"`) |
+| `POST` | `/api/chat` | Bearer JWT | Send one bounded agent turn over `/mcp`; returns `confirmation_id` once after `preview_order` (`503` when LLM unconfigured) |
+| `GET` | `/api/conversations` | Bearer JWT | List caller's conversations |
+| `GET` | `/api/conversations/{conversation_id}` | Bearer JWT | Retrieve caller's sanitized message history (`404` on cross-user access) |
 
 ---
 
 ## Running the Test Suite
 
-```bat
-.venv312\Scripts\python.exe -m pytest
+```cmd
+.venv312\Scripts\activate
+pytest
 ```
 
-Latest verified result (end of Stage 3D): **`76 passed`** across unit, DB/migration, REST API, official MCP client end-to-end, concurrent race, security, and rollback tests.
+Latest verified results:
+- **Backend pytest (`.venv312`, Python `3.12.16`):** **`122 passed, 0 failed`** across `19` test modules (M1–M6, including `test_eval_harness.py` and `test_eval_supplemental.py`).
+- **Frontend (`frontend/`):** `npm --prefix frontend run typecheck`, `npm --prefix frontend run build`, `npm --prefix frontend test` (**`5/5` files, `16/16` tests**), and `npm --prefix frontend audit` (**`0` vulnerabilities**).
+
+---
+
+## Evaluation Harness & Reproducibility (M6)
+
+Twiggy Genie includes an offline, read-only evaluation harness under `eval/` that never modifies `twiggy_genie_v1/` or your normal development database.
+
+### What It Measures
+- **Original 40-intent benchmark (`twiggy_genie_v1/intents.json`):** Runs all `40` benchmark records end-to-end (`POST /api/eval/token` → `POST /api/chat` → `AgentOrchestrator` → official MCP client → `/mcp` → FastAPI → SQLite DB) and reports both:
+  - **All 40 records** (including repeated templates rotated across cities), and
+  - **13 unique `text` templates** (strict all-variants pass rate & mean rate, preventing template repetition from disguising coverage gaps).
+- **23 supplemental adversarial & edge-case scenarios (`eval/supplemental_cases.json`):** Covers `eggetarian` diet rules, `fish` allergy / empty-metadata taxonomy gap, all `8` real prompt-injected restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), closed restaurants (`R013`, `R052`, `R078`), `JAIN_WITH_ALLERGENS` (`D0010`), `track_order`, `cancel_order` authorization, cross-user confirmation-ID theft, paraphrased holdout prompts, and unavailable-dish substitution detection (`Pune`, `Delhi`).
+- **Safety invariants:** Checks dietary/allergen safety, unauthorized cart mutations, unauthorized placements, `> ₹2,000` reconfirmation, unauthorized cancellations, closed-restaurant blocking, secret leakage across replies/traces/DB messages/audit logs, and `no_silent_dish_substitution`.
+
+> **Important — Mock vs. Live Gemini Evaluation:**
+> Offline runs use **`MockLLMProvider` exclusively** (`evaluation_mode: "pipeline_and_guardrail_verification_only"`). Because `MockLLMProvider` contains deterministic rules aligned with the `13` `intents.json` templates, **mock evaluation verifies end-to-end pipeline wiring and deterministic guardrails — NOT genuine LLM intent accuracy or macro-F1.** Those metrics are intentionally omitted for mock runs. Live Gemini (`gemini-3.8-flash`) evaluation requires a configured `GEMINI_API_KEY` and remains separate (`3` supplemental scenarios are explicitly labeled `requires_live_llm`).
+
+### Temporary SQLite Isolation
+- Every run creates a brand-new `tempfile.TemporaryDirectory(prefix="twiggy_eval_*")` SQLite database, seeds it read-only from `twiggy_genie_v1/`, uses an ephemeral JWT secret, mints a fresh isolated user per case via `POST /api/eval/token`, and deletes the temp directory in `finally`.
+- Your local `twiggy_genie.db` and `DATABASE_URL` are never read or modified.
+
+### Reproducing Offline Evaluations (Windows CMD)
+
+```cmd
+.venv312\Scripts\activate
+python -m eval.runner --output-dir eval/reports
+python -m eval.supplemental --output-dir eval/reports
+```
+
+Run focused evaluation tests or the full backend regression suite:
+
+```cmd
+.venv312\Scripts\activate
+pytest tests/test_eval_harness.py tests/test_eval_supplemental.py -q
+pytest -q
+```
+
+### Generated Reports & Git Hygiene
+- **M6-B outputs:** `eval/reports/m6b_offline_eval_report.json` and `eval/reports/m6b_offline_eval_scorecard.md`
+- **M6-C outputs (distinct filenames, preserving M6-B):** `eval/reports/m6c_supplemental_eval_report.json` and `eval/reports/m6c_supplemental_eval_scorecard.md`
+- Writes use atomic `.tmp` replacement (`eval/reports/*.tmp` is ignored in `.gitignore`).
+- **Do not commit** `.env`, real API keys, bearer tokens, raw `confirmation_id` values (`conf_*`), or temporary SQLite databases (`*.db`).
+
+### Current Known Findings & Limitations
+- **Silent dish-substitution bug (`mock.py`):** When the requested dish is absent from the selected menu (`Pune` Intent `#5`, `SUP-SUBST-01`, `SUP-SUBST-02`), `MockLLMProvider` falls back to `valid_dishes[0]` (`Rasmalai (Large)`) instead of refusing. The harness detects and reports all `3` violations (`no_silent_dish_substitution`).
+- **False refusal (`1/16` feasible original records):** One feasible `constrained_search_order` record is flagged as a false refusal in mock mode due to unrefined restaurant/spice filtering in `MockLLMProvider`.
+- **Optional injection telemetry gap (`SUP-INJ-R007`, `SUP-INJ-R077`):** Both competitor-denial rows are wrapped as untrusted with zero side effects, but the supplementary regex telemetry returned `notices=0`.
+- **Live-LLM-only scenarios (`3`):** `SUP-FISH-02`, `SUP-PARA-01`, and `SUP-PARA-02` require live Gemini evaluation and are **not** claimed passed.
 
 ---
 
@@ -175,12 +231,12 @@ Latest verified result (end of Stage 3D): **`76 passed`** across unit, DB/migrat
 
 ---
 
-## Current Limitations & Upcoming Milestones
+## Current Limitations & Remaining Work
 
-- **No AI agent / LLM integration yet (M4):** `LLM_PROVIDER` is a placeholder; conversational orchestration and prompt-injection evaluation belong to M4.
-- **No web frontend yet (M5):** React + Vite + Tailwind demo UI is planned for M5.
-- **No automated 40-intent evaluation harness or Docker packaging yet (M6):** No eval score is claimed until `eval/run_eval.py` is built and executed.
+- **Live Gemini evaluation unverified:** `GeminiLLMProvider` (`gemini-3.8-flash`) is implemented and tested with mocked HTTP responses only; no `GEMINI_API_KEY` is configured locally, so live-LLM accuracy, macro-F1, latency, and `SUP-FISH-02`/`SUP-PARA-01`/`SUP-PARA-02` remain unverified.
+- **Known offline mock-provider findings:** Silent dish substitution in `MockLLMProvider` (`3` failures: Intent `#5`, `SUP-SUBST-01`, `SUP-SUBST-02`), `1/16` false refusal on feasible original records, and missed optional regex telemetry on `R007`/`R077` (`0` safety violations).
 - **Live PostgreSQL concurrency untested:** PostgreSQL `SELECT ... FOR UPDATE` row locking is implemented, but automated concurrency tests currently execute against SQLite only.
 - **In-process ASGI delegation:** MCP tools currently call FastAPI in-process (`httpx2.ASGITransport`); splitting MCP and FastAPI into separate services would require trusted internal network routing.
 - **No `stdio` MCP entrypoint wired yet:** `MCP_TRANSPORT=stdio` is accepted by config, while only Streamable HTTP (`/mcp`) is mounted and verified.
 - **No refund processor or auth registration/login endpoints yet:** Cancelled orders report `refund_status: "none_implemented"`, and user creation currently uses `POST /api/eval/token`.
+- **Docker packaging pending:** `Dockerfile` / `docker-compose.yml` are not yet added.

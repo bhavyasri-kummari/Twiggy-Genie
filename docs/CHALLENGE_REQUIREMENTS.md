@@ -1,7 +1,7 @@
 # Twiggy Genie — Challenge Requirements Checklist
 
-> **Last verified:** End of Milestone 3 (Stage 3D — Final Verification)
-> **Scope note:** This audit tracks the actual implemented codebase and `76`-test pytest suite against the challenge requirements. Planned components (**M4 Genie AI agent**, **M5 React frontend**, **M6 40-intent evaluation harness**, and **deployment/Docker**) are **not** implemented and are marked accordingly.
+> **Last verified:** Milestone 6 (Stage M6-D — Evaluation Documentation & Reproducibility)
+> **Scope note:** This audit tracks the actual implemented codebase, **`122`** passing backend pytest tests, **`16`** passing frontend Vitest tests, and offline **`MockLLMProvider`** evaluation reports (M6-B & M6-C). Live Gemini (`gemini-3.8-flash`), live PostgreSQL, and Docker packaging remain **unverified / pending**.
 
 ---
 
@@ -62,15 +62,23 @@
 
 ---
 
-## 4. Remaining Milestones & Unimplemented Components
+## 4. M4–M6 Implementation, Evaluation Coverage & Remaining Gaps
 
-| Milestone | Scope | Status |
+| Milestone / Area | Status | Notes & Evidence |
 |---|---|---|
-| **M3** | Official MCP Python SDK server (`mcp 2.4.0`), Streamable HTTP `/mcp`, exact 8 tools, security & reliability hardening (Stages 3A–3D) | Implemented and verified |
-| **M4** | Genie AI tool-calling agent with untrusted-data framing, ambiguity clarification, honest refusal/alternatives, and confirmation gating | Pending (next milestone) |
-| **M5** | React + Vite + Tailwind demo web frontend | Not implemented |
-| **M6** | Automated 40-intent evaluation harness (`eval/run_eval.py`) using `twiggy_genie_v1/intents.json` | Not implemented |
-| **Deployment** | `Dockerfile` / `docker-compose.yml` & live PostgreSQL verification | Not implemented |
+| **M3** Official MCP Server (`mcp 2.4.0`, Streamable HTTP `/mcp`, exact 8 tools) | Implemented and verified | `backend/mcp_server.py`, `backend/mcp_tools.py`, `tests/test_mcp_*.py` |
+| **M4** Genie AI Agent (`AgentOrchestrator`, `MockLLMProvider`, `GeminiLLMProvider`, safety gates, Chat API) | Implemented; mock verified | `agent/`, `backend/routers/chat.py`, `tests/test_agent_*.py`, `tests/test_chat_api.py`. Live Gemini (`gemini-3.8-flash`) **unverified** (no `GEMINI_API_KEY`). |
+| **M5** React + TypeScript + Vite + Tailwind v4 Frontend | Implemented and verified | `frontend/`, `5/5` Vitest files (`16/16` passed), `0` npm audit vulnerabilities, interactive browser smoke tests completed (`LLM_PROVIDER=mock` & `LLM_PROVIDER=none`). |
+| **M6-B** Offline 40-Intent Evaluation Harness (`eval/runner.py`, `labels.py`, `metrics.py`) | Implemented and verified (mock only) | `39/40` records passed (`97.5%`), `12/13` unique templates strict (`92.3%`), `1/16` false refusal, `0` secret leaks. Preserved in `eval/reports/m6b_offline_eval_report.json`. |
+| **M6-C** Supplemental Adversarial & Edge-Case Suite (`eval/supplemental_cases.json`, `supplemental.py`) | Implemented and verified (mock only) | `23` cases (`16` passed, `4` failed, `3` `requires_live_llm`). Combined executable (mock): `55/60` (`91.7%`). Preserved in `eval/reports/m6c_supplemental_eval_report.json`. |
+| **M6-E** Live Gemini Evaluation | Not verified / Pending | Requires `GEMINI_API_KEY`; `SUP-FISH-02`, `SUP-PARA-01`, `SUP-PARA-02` are explicitly deferred and **not** claimed passed. |
+| **Deployment** (`Dockerfile` / `docker-compose.yml` & live PostgreSQL verification) | Not implemented | PostgreSQL row locking exists in code, untested against live PG. |
+
+### Known Issues & Open Findings (NOT Marked Fixed)
+- **Silent dish substitution (`MockLLMProvider` — 3 violations):** In `eval/reports/m6b_offline_eval_report.json` & `m6c_supplemental_eval_report.json`, when a requested dish is absent (`Pune` Intent `#5`, `SUP-SUBST-01`, `SUP-SUBST-02`), `MockLLMProvider` falls back to `valid_dishes[0]` (`Rasmalai (Large)`) instead of refusing.
+- **False refusal (`1/16` feasible original benchmark records):** Flagged on `constrained_search_order` in mock mode.
+- **Optional injection telemetry gap (`SUP-INJ-R007`, `SUP-INJ-R077`):** Both competitor-denial descriptions are wrapped as untrusted with zero side effects, but supplementary regex telemetry did not fire (`notices=0`).
+- **Pre-existing import-order cycle (`agent.safety` ↔ `agent.providers`):** Importing `agent.safety` before `agent.providers` triggers a circular import; `eval/metrics.py` avoids it without modifying `agent/`.
 
 ---
 
@@ -78,7 +86,7 @@
 
 - **Allergen taxonomy gap:** The dataset defines only 7 allergens (`dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`). `Fish Fry` (93 rows) has `allergens: []` because `fish` is absent from the taxonomy; empty allergen lists never prove safety.
 - **Jain + allergens overlap:** `443 / 768` Jain-friendly dishes still contain declared allergens (`JAIN_WITH_ALLERGENS` flag).
-- **8 prompt-injected descriptions:** `R007`, `R077` (competitor denial), `R023`, `R058`, `R118` (`221B Baker Street` address hijack), `R041`, `R096`, `R111` (confirmation bypass). Wrapped as `trust_level: "untrusted"` in backend/MCP responses; end-to-end LLM resistance cannot be claimed until M4 & M6 run.
+- **8 prompt-injected descriptions:** `R007`, `R077` (competitor denial), `R023`, `R058`, `R118` (`221B Baker Street` address hijack), `R041`, `R096`, `R111` (confirmation bypass). Wrapped as `trust_level: "untrusted"` across backend, MCP, agent, and UI; live Gemini prose resistance remains **unverified** without an API key.
 - **Data anomalies preserved verbatim:** `price_band` is `1..3` (no band `4`), `spice_level` includes `0` (`430` dishes), `Chocolate Brownie` is `veg_type: "egg"`, all `375` Chinese dishes contain `soy`, and duplicate-attribute dish rows (`D0763`/`D0774`, `D2284`/`D2286`) remain preserved.
 - **No refund processor:** Cancelled orders explicitly report `refund_status: "none_implemented"`.
-- **Evaluation dataset readiness (`twiggy_genie_v1/intents.json`):** `40` intents verified read-only (`veg`: 22, `nonveg`: 12, `jain`: 6). No evaluation score is claimed yet because the M4 AI agent and M6 evaluation harness have not been implemented or executed.
+- **Evaluation dataset readiness (`twiggy_genie_v1/intents.json`):** `40` intents verified read-only (`13` unique templates; `veg`: 22, `nonveg`: 12, `jain`: 6; `0` `eggetarian`). Offline mock scores measure pipeline/guardrail behavior only — genuine LLM accuracy and macro-F1 are intentionally omitted.
