@@ -14,14 +14,14 @@ It combines an AI agent with a food-commerce backend. The AI assistant understan
 
 ## ✨ What can Twiggy Genie do?
 
-- 🔎 **Find restaurants** by city and other available filters.
-- 📋 **Explore menus** and check dish details.
+- 🔎 **Find restaurants** by city and other available filters, with cuisine photography cards.
+- 📋 **Explore menus** with dish photos, prices, spice levels, and safety badges.
 - 🥗 **Respect food preferences** by checking supported dietary and allergen information.
-- 🛒 **Manage a cart** and review selected dishes.
+- 🛒 **Manage a cart** with dish thumbnails and server-calculated totals.
 - 🧾 **Preview an order** before placing it.
 - ✅ **Ask for confirmation** before an order is placed.
 - 💰 **Require extra confirmation** when an order total is above ₹2,000.
-- 📦 **Track orders** and request cancellation where supported.
+- 📦 **Track orders** and request cancellation with an idempotent simulated local refund record.
 - 💬 **Chat with the Genie assistant** instead of navigating every step manually.
 
 ## 🛡️ How does it keep orders safer?
@@ -69,9 +69,9 @@ flowchart TD
 | AI agent | Python, Mock and Gemini provider support |
 | Tool integration | Model Context Protocol (MCP) |
 | Database | SQLAlchemy, SQLite; PostgreSQL-compatible implementation |
-| Frontend | React, TypeScript, Vite |
-| Styling | Tailwind CSS |
-| Testing | pytest and frontend tests |
+| Frontend | React, TypeScript, Vite, local optimized imagery |
+| Styling | Tailwind CSS v4, Lucide icons |
+| Testing | pytest and Vitest frontend tests |
 
 ## 🔧 The 8 AI tools
 
@@ -84,7 +84,7 @@ The assistant uses these tools to work with the application:
 5. `preview_order` – calculate and review an order.
 6. `place_order` – place an order after the required confirmation.
 7. `track_order` – check order status.
-8. `cancel_order` – request cancellation where permitted.
+8. `cancel_order` – request cancellation where permitted and return simulated refund details.
 
 ## 🚀 Run the project locally
 
@@ -154,7 +154,7 @@ The project includes automated tests and an offline evaluation system.
 
 | Check | Latest recorded result |
 |---|---:|
-| Backend tests | 131 passed |
+| Backend tests | 135 passed |
 | Frontend tests | 16/16 passed |
 | Frontend typecheck and build | Passed |
 | Frontend dependency audit | 0 vulnerabilities at the recorded audit |
@@ -184,6 +184,12 @@ Now the assistant:
 - Clearly says when the requested dish cannot be found.
 - Does not add a substitute dish to the cart automatically.
 
+## 🎨 Post-M7 updates
+
+- **Frontend visual refresh & photography:** Updated the entire React + Tailwind CSS v4 interface (auth showcase, profile dashboard, restaurant discovery, menus, cart drawer, chat, confirmation modal, and order tracking stepper) and added 32 offline-safe local images under `frontend/public/images/` (8 cuisine banners + 24 dish photos mapped across all 47 canonical base dish names).
+- **Simulated cancellation refund processor:** Added `backend/refunds.py`, the `refunds` ledger table (`UNIQUE(order_id)` and `UNIQUE(idempotency_key)`), owner-only `GET /api/orders/{order_id}/refund`, inline `refund_status` (`not_applicable`, `pending`, `processed`, `failed`) + `refund` details on orders, and a Refund Status card in the Orders UI. Refunds are explicitly marked `processor: "simulated_local"` and `is_simulated: true` (no real payment gateway or bank transfer occurs).
+- **Note on tables:** Starting the backend runs `init_db()`, which automatically creates the new `refunds` table without modifying or losing existing rows.
+
 ## 📁 Project structure
 
 ```text
@@ -202,7 +208,7 @@ Twiggy-Genie/
 
 - **Live Gemini evaluation metrics:** Manual live Gemini ordering flow has been verified after post-M7 hardening, while the automated evaluation benchmarks and scorecards still use the deterministic mock provider (live Gemini accuracy/macro-F1 has not been benchmarked).
 - **PostgreSQL concurrency:** PostgreSQL compatibility is implemented, but production concurrency behavior has not been verified by the recorded SQLite test suite.
-- **Payments and refunds:** payment processing and refunds are not implemented.
+- **Payments and refunds:** Real payment processing and live bank/gateway refunds are not integrated. Eligible order cancellations trigger a persisted, idempotent simulated local refund processor (`processor: "simulated_local"`, `is_simulated: true`) behind a pluggable `RefundProcessor` interface.
 - **Deployment:** Docker packaging is not included in the completed project scope.
 
 ## 🏁 Project status
@@ -211,6 +217,8 @@ Twiggy-Genie/
 
 Latest commits:
 
+- `59c944a` – Redesign frontend with food photography and add simulated refund processor.
+- `b4b9294` – Refresh README with M7 and Gemini hardening status.
 - `c5ad70e` – Harden Gemini tool calling, ID schemas, confirmation guard, and timeouts.
 - `bc58d2b` – Prevent silent dish substitution and improve restaurant matching.
 
