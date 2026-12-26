@@ -389,7 +389,7 @@ def test_tracking_isolation_and_cancellation_rules(order_app) -> None:
     assert client.get(f"/api/orders/{order_id}", headers=bob).status_code == 404
     assert client.post(f"/api/orders/{order_id}/cancel", json={"reason": "hijack"}, headers=bob).status_code == 404
 
-    # Alice cancels placed order (no refund claimed)
+    # Alice cancels placed order -> triggers simulated local full refund
     cancelled = client.post(
         f"/api/orders/{order_id}/cancel",
         json={"reason": "Changed my mind"},
@@ -399,14 +399,23 @@ def test_tracking_isolation_and_cancellation_rules(order_app) -> None:
     cb = cancelled.json()
     assert cb["status"] == "cancelled"
     assert cb["already_cancelled"] is False
-    assert cb["refund_status"] == "none_implemented"
+    assert cb["refund_status"] == "processed"
+    assert cb["refund"] is not None
+    assert cb["refund"]["amount"] == cb["total"]
+    assert cb["refund"]["processor"] == "simulated_local"
+    assert cb["refund"]["is_simulated"] is True
+    assert cb["refund"]["reference_id"].startswith("rfnd_sim_")
     assert cb["cancel_reason"] == "Changed my mind"
 
-    # Repeated cancel is idempotent
+    # Repeated cancel is idempotent and returns the EXACT same refund record
     cancelled_again = client.post(f"/api/orders/{order_id}/cancel", json={}, headers=alice)
     assert cancelled_again.status_code == 200
-    assert cancelled_again.json()["status"] == "cancelled"
-    assert cancelled_again.json()["already_cancelled"] is True
+    cab = cancelled_again.json()
+    assert cab["status"] == "cancelled"
+    assert cab["already_cancelled"] is True
+    assert cab["refund_status"] == "processed"
+    assert cab["refund"]["id"] == cb["refund"]["id"]
+    assert cab["refund"]["reference_id"] == cb["refund"]["reference_id"]
 
     # Non-cancellable state (e.g., preparing / out_for_delivery / delivered) rejected with 409
     with app.state.session_factory() as session:

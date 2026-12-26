@@ -39,6 +39,7 @@ from backend.models import (
     User,
 )
 from backend.policy import ALLERGEN_NOTICE, evaluate_dish_safety, partition_allergens
+from backend.refunds import get_refund_for_order, process_cancellation_refund, serialize_refund
 from backend.routers.cart import _bump_cart_version, _get_active_cart, _invalidate_active_confirmations
 from backend.routers.restaurants import _get_default_address, _to_restaurant_summary
 from backend.schemas import (
@@ -55,6 +56,7 @@ from backend.schemas import (
     OrderPreviewResponse,
     OrderResponse,
     PlaceOrderRequest,
+    RefundSummary,
     SafetyStatus,
 )
 from backend.security import generate_confirmation_id, hash_confirmation_id
@@ -309,7 +311,13 @@ def _serialize_order(order: Order, *, already_cancelled: bool = False) -> OrderR
         )
         for oi in sorted(order.items, key=lambda x: x.dish_id)
     ]
-    refund_status = "none_implemented" if order.status == "cancelled" else "not_applicable"
+    refund_obj = serialize_refund(order.refund) if order.refund is not None else None
+    if order.status != "cancelled":
+        refund_status = "not_applicable"
+    elif refund_obj is not None:
+        refund_status = refund_obj.status
+    else:
+        refund_status = "pending"
     return OrderResponse(
         id=order.id,
         status=order.status,  # type: ignore[arg-type]
@@ -327,6 +335,7 @@ def _serialize_order(order: Order, *, already_cancelled: bool = False) -> OrderR
         cancel_reason=order.cancel_reason,
         already_cancelled=already_cancelled,
         refund_status=refund_status,  # type: ignore[arg-type]
+        refund=refund_obj,
         created_at=_ensure_utc(order.created_at).isoformat(),
         updated_at=_ensure_utc(order.updated_at).isoformat(),
     )
@@ -339,8 +348,10 @@ def _load_owned_order(db: Session, *, user_id: str, order_id: str) -> Order:
             selectinload(Order.items),
             selectinload(Order.restaurant),
             selectinload(Order.address),
+            selectinload(Order.refund),
         )
         .where(Order.id == order_id, Order.user_id == user_id)
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if order is None:
         raise NotFoundError(code="ORDER_NOT_FOUND", message="Order not found.")
@@ -628,6 +639,7 @@ def place_order(
                 selectinload(Order.items),
                 selectinload(Order.restaurant),
                 selectinload(Order.address),
+                selectinload(Order.refund),
             )
             .where(
                 Order.user_id == current_user.id,
@@ -871,6 +883,7 @@ def list_orders(
             selectinload(Order.items),
             selectinload(Order.restaurant),
             selectinload(Order.address),
+            selectinload(Order.refund),
         )
         .where(Order.user_id == current_user.id)
         .order_by(Order.created_at.desc(), Order.id.desc())
@@ -903,6 +916,25 @@ def track_order(
     return _serialize_order(order)
 
 
+@router.get(
+    "/{order_id}/refund",
+    response_model=RefundSummary,
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    summary="Get the refund record for a cancelled order owned by the authenticated user",
+)
+def get_order_refund(
+    order_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> RefundSummary:
+    """Return persisted refund details for the owner's cancelled order."""
+    order = _load_owned_order(db, user_id=current_user.id, order_id=order_id.strip())
+    refund = get_refund_for_order(db, order_id=order.id, user_id=current_user.id)
+    if refund is None:
+        raise NotFoundError(code="REFUND_NOT_FOUND", message="No refund record found for this order.")
+    return serialize_refund(refund)
+
+
 @router.post(
     "/{order_id}/cancel",
     response_model=OrderResponse,
@@ -911,7 +943,7 @@ def track_order(
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
     },
-    summary="Cancel an eligible order owned by the authenticated user",
+    summary="Cancel an eligible order owned by the authenticated user and process refund",
 )
 def cancel_order(
     order_id: str,
@@ -921,12 +953,17 @@ def cancel_order(
 ) -> OrderResponse:
     """Cancel an order if owned by caller and in a cancellable state (placed/confirmed).
 
-    Repeated cancellation of an already-cancelled order is idempotent.
-    Does not claim a refund because no refund processor is implemented.
+    Repeated cancellation of an already-cancelled order is idempotent and returns
+    the original refund record without issuing a duplicate refund. Invokes the
+    local simulated refund processor (no real payment gateway transfer occurs).
     """
     order = _load_owned_order(db, user_id=current_user.id, order_id=order_id.strip())
 
     if order.status == "cancelled":
+        if order.refund is None:
+            process_cancellation_refund(db, order=order, reason=order.cancel_reason)
+            db.commit()
+            order = _load_owned_order(db, user_id=current_user.id, order_id=order.id)
         return _serialize_order(order, already_cancelled=True)
 
     if order.status not in CANCELLABLE_STATUSES:
@@ -943,6 +980,7 @@ def cancel_order(
             message=f"Order in status {order.status!r} cannot be cancelled.",
         )
 
+    previous_status = order.status
     reason = body.reason.strip() if body is not None and body.reason is not None else None
     update_result = db.execute(
         update(Order)
@@ -963,12 +1001,24 @@ def cancel_order(
             message=f"Order in status {refreshed.status!r} cannot be cancelled.",
         )
 
+    # Refresh in-memory order status so the refund processor sees status='cancelled'.
+    order.status = "cancelled"
+    order.cancel_reason = reason or order.cancel_reason
+    refund = process_cancellation_refund(db, order=order, reason=reason)
     _log_audit(
         db,
         user_id=current_user.id,
         action="order_cancelled",
         outcome="allowed",
-        metadata={"order_id": order.id, "previous_status": order.status, "reason": reason},
+        metadata={
+            "order_id": order.id,
+            "previous_status": previous_status,
+            "reason": reason,
+            "refund_id": refund.id,
+            "refund_status": refund.status,
+            "refund_amount": refund.amount,
+            "refund_reference_id": refund.reference_id,
+        },
     )
     db.commit()
 

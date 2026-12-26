@@ -433,7 +433,7 @@ class MockLLMProvider:
         if re.search(r"\bcancel\b.*\border\b", user_lower):
             return self._make_response(
                 "To cancel an order, please confirm explicitly which order ID you want to cancel. "
-                "Note: no automated refund processor is implemented."
+                "Eligible cancellations trigger a simulated local full refund (no real bank transfer)."
             )
 
         # 2.5. Check explicit order confirmation / reconfirmation turns.

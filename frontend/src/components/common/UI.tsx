@@ -5,7 +5,7 @@ import type { SafetyStatus } from "../../api/types";
 export function SafetyBadge({ status, label }: { status: SafetyStatus; label?: string }) {
   if (status === "safe") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
         {label ?? "Profile Safe"}
       </span>
@@ -13,14 +13,14 @@ export function SafetyBadge({ status, label }: { status: SafetyStatus; label?: s
   }
   if (status === "unverified") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200/80">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
         {label ?? "Unverified"}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-200">
+    <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/80">
       <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
       {label ?? "Unsafe"}
     </span>
@@ -39,20 +39,22 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+      className="animate-fade-up flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/95 px-4 py-3 text-sm text-rose-900 shadow-xs"
     >
       <div className="flex items-start gap-2.5">
-        <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+        <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
         <div>
-          {code ? <p className="font-mono text-xs font-semibold text-red-700">{code}</p> : null}
-          <p>{message}</p>
+          {code ? (
+            <p className="font-mono text-[11px] font-bold tracking-wide text-rose-700">{code}</p>
+          ) : null}
+          <p className="leading-snug">{message}</p>
         </div>
       </div>
       {onDismiss ? (
         <button
           type="button"
           onClick={onDismiss}
-          className="text-xs font-medium text-red-700 underline hover:text-red-900"
+          className="rounded-lg px-2 py-0.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 hover:text-rose-900"
         >
           Dismiss
         </button>
@@ -63,9 +65,11 @@ export function ErrorBanner({
 
 export function LoadingSpinner({ label = "Loading..." }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-8 text-sm text-stone-600">
-      <Loader2 className="h-4 w-4 animate-spin text-brand-600" aria-hidden="true" />
-      <span>{label}</span>
+    <div className="flex flex-col items-center justify-center gap-3 py-12 text-sm text-stone-600">
+      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-50 ring-1 ring-brand-200/80">
+        <Loader2 className="h-5 w-5 animate-spin text-brand-600" aria-hidden="true" />
+      </div>
+      <span className="font-medium text-stone-600">{label}</span>
     </div>
   );
 }
@@ -82,11 +86,13 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-12 text-center">
-      <div className="mb-3 rounded-full bg-stone-100 p-3 text-stone-500">{icon}</div>
-      <h3 className="text-base font-semibold text-stone-900">{title}</h3>
-      <p className="mt-1 max-w-md text-sm text-stone-600">{description}</p>
-      {action ? <div className="mt-4">{action}</div> : null}
+    <div className="animate-fade-up flex flex-col items-center justify-center rounded-3xl border border-dashed border-stone-300/90 bg-white/80 px-6 py-14 text-center shadow-xs">
+      <div className="mb-3.5 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-50 to-amber-50 text-brand-600 ring-1 ring-brand-200/70">
+        {icon}
+      </div>
+      <h3 className="text-base font-bold text-stone-900">{title}</h3>
+      <p className="mt-1.5 max-w-md text-sm leading-relaxed text-stone-600">{description}</p>
+      {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
 }

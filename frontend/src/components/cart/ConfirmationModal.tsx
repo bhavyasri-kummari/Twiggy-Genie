@@ -110,7 +110,6 @@ export function ConfirmationModal({
         confirmation_id: rawConfirmationId,
         idempotency_key: pendingConfirmationMeta.idempotencyKey,
       });
-      // Immediately purge volatile confirmation ID and metadata before refreshing cart.
       clearPendingConfirmation();
       await refreshCart();
       onOrderPlaced?.(order);
@@ -134,37 +133,39 @@ export function ConfirmationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Order Confirmation"
-        className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-2xl bg-white shadow-2xl"
+        className="animate-pop-in flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-brand-600" aria-hidden="true" />
-            <h2 className="text-base font-bold text-stone-900">Review &amp; Confirm Order</h2>
+        <div className="flex items-center justify-between border-b border-stone-200 bg-gradient-to-r from-orange-50/70 via-white to-amber-50/50 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="btn-brand flex h-9 w-9 items-center justify-center rounded-xl text-white">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <h2 className="text-base font-extrabold text-stone-900">Review &amp; Confirm Order</h2>
           </div>
           <button
             type="button"
             aria-label="Cancel and close confirmation"
             onClick={handleCancelAndClear}
-            className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+            className="rounded-xl p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+        <div className="thin-scroll flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
           {modalError ? <ErrorBanner code={modalError.code} message={modalError.message} /> : null}
 
           {expiredLocally ? (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-red-900"
+              className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-rose-900"
             >
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
               <span>
                 This confirmation is no longer valid or has expired. Close this dialog and generate
                 a fresh order preview from your cart.
@@ -174,23 +175,25 @@ export function ConfirmationModal({
 
           {preview ? (
             <>
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+              <div className="rounded-2xl border border-stone-200 bg-stone-50/90 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-sm font-bold text-stone-900">{preview.restaurant.name}</p>
+                    <p className="text-sm font-extrabold text-stone-900">
+                      {preview.restaurant.name}
+                    </p>
                     <p className="text-stone-600">
                       {preview.restaurant.cuisine} · {preview.restaurant.city}
                     </p>
                   </div>
                   <SafetyBadge status={preview.safety_status} />
                 </div>
-                <p className="mt-2 text-stone-600">
+                <p className="mt-2.5 text-stone-600">
                   Deliver to: <strong>{preview.delivery_address.label}</strong> —{" "}
                   {preview.delivery_address.address_line}, {preview.delivery_address.city}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-stone-600">
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <Clock className="h-3.5 w-3.5 text-brand-500" aria-hidden="true" />
                     ETA ~{preview.eta_minutes} min ({preview.prep_minutes}m prep +{" "}
                     {preview.travel_minutes}m travel)
                   </span>
@@ -198,53 +201,61 @@ export function ConfirmationModal({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-stone-200">
-                <div className="border-b border-stone-100 px-3.5 py-2 font-semibold text-stone-800">
+              <div className="overflow-hidden rounded-2xl border border-stone-200">
+                <div className="border-b border-stone-100 bg-stone-50/60 px-4 py-2.5 font-bold text-stone-800">
                   Order Items
                 </div>
                 <ul className="divide-y divide-stone-100">
                   {preview.items.map((item) => (
-                    <li key={item.dish_id} className="flex items-center justify-between px-3.5 py-2">
+                    <li
+                      key={item.dish_id}
+                      className="flex items-center justify-between px-4 py-2.5"
+                    >
                       <div>
-                        <p className="font-medium text-stone-900">
+                        <p className="font-semibold text-stone-900">
                           {item.quantity} × {item.name}
                         </p>
                         <p className="text-[11px] text-stone-500">INR {item.unit_price} each</p>
                       </div>
-                      <span className="font-semibold text-stone-900">INR {item.line_subtotal}</span>
+                      <span className="font-bold text-stone-900">INR {item.line_subtotal}</span>
                     </li>
                   ))}
                 </ul>
-                <div className="space-y-1 border-t border-stone-200 bg-stone-50 px-3.5 py-3">
-                  <div className="flex justify-between text-stone-700">
+                <div className="space-y-1.5 border-t border-stone-200 bg-stone-50 px-4 py-3.5">
+                  <div className="flex justify-between text-stone-600">
                     <span>Subtotal</span>
-                    <span>INR {preview.subtotal}</span>
+                    <span className="font-medium text-stone-900">INR {preview.subtotal}</span>
                   </div>
-                  <div className="flex justify-between text-stone-700">
+                  <div className="flex justify-between text-stone-600">
                     <span>Delivery fee</span>
-                    <span>INR {preview.delivery_fee}</span>
+                    <span className="font-medium text-stone-900">INR {preview.delivery_fee}</span>
                   </div>
-                  <div className="flex justify-between text-stone-700">
+                  <div className="flex justify-between text-stone-600">
                     <span>Tax ({preview.tax_rate_percent}%)</span>
-                    <span>INR {preview.tax}</span>
+                    <span className="font-medium text-stone-900">INR {preview.tax}</span>
                   </div>
-                  <div className="flex justify-between border-t border-stone-200 pt-1.5 text-sm font-bold text-stone-900">
+                  <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-extrabold text-stone-900">
                     <span>Quoted Total</span>
-                    <span>INR {pendingConfirmationMeta.quotedTotal}</span>
+                    <span className="text-brand-700">INR {pendingConfirmationMeta.quotedTotal}</span>
                   </div>
                 </div>
               </div>
             </>
           ) : (
-            <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+            <div className="space-y-2 rounded-2xl border border-stone-200 bg-stone-50 p-4">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-bold text-stone-900">Chat-Initiated Order Preview</p>
-                <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200">
+                <p className="text-sm font-extrabold text-stone-900">
+                  Chat-Initiated Order Preview
+                </p>
+                <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold text-brand-700 ring-1 ring-brand-200">
                   Via Genie Chat
                 </span>
               </div>
               <p className="text-stone-700">
-                Quoted Total: <strong className="text-sm text-stone-900">INR {pendingConfirmationMeta.quotedTotal}</strong>
+                Quoted Total:{" "}
+                <strong className="text-sm text-brand-700">
+                  INR {pendingConfirmationMeta.quotedTotal}
+                </strong>
               </p>
               <p className="inline-flex items-center gap-1 text-stone-600">
                 <Clock className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
@@ -256,7 +267,7 @@ export function ConfirmationModal({
                 </p>
               ) : null}
               {pendingConfirmationMeta.budgetExceeded ? (
-                <p className="text-amber-800">
+                <p className="font-medium text-amber-800">
                   Warning: This quoted total exceeds your configured budget.
                 </p>
               ) : null}
@@ -264,7 +275,7 @@ export function ConfirmationModal({
           )}
 
           {pendingConfirmationMeta.requiresReconfirmation ? (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-amber-950">
+            <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
               <span>
                 <strong>High-value order protection:</strong> This total exceeds INR{" "}
@@ -275,10 +286,13 @@ export function ConfirmationModal({
           ) : null}
 
           {preview && preview.safety_warnings.length > 0 ? (
-            <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-amber-900">
+            <div className="space-y-1 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
               {preview.safety_warnings.map((w) => (
                 <p key={w} className="flex items-start gap-1.5">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                  <AlertTriangle
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700"
+                    aria-hidden="true"
+                  />
                   <span>{w}</span>
                 </p>
               ))}
@@ -286,15 +300,15 @@ export function ConfirmationModal({
           ) : null}
 
           {preview && preview.allergen_notice ? (
-            <p className="flex items-start gap-1.5 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-[11px] text-blue-900">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+            <p className="flex items-start gap-1.5 rounded-2xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-2.5 text-[11px] text-sky-900">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden="true" />
               <span>{preview.allergen_notice}</span>
             </p>
           ) : null}
 
-          <div className="space-y-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-3">
-            <p className="font-semibold text-stone-800">Confirmation Progress</p>
-            <p className="flex items-center gap-1.5 text-stone-700">
+          <div className="space-y-2 rounded-2xl border border-stone-200 bg-white p-4">
+            <p className="font-bold text-stone-800">Confirmation Progress</p>
+            <p className="flex items-center gap-2 text-stone-700">
               <CheckCircle2
                 className={`h-4 w-4 ${pendingConfirmationMeta.userConfirmed ? "text-emerald-600" : "text-stone-300"}`}
                 aria-hidden="true"
@@ -302,7 +316,7 @@ export function ConfirmationModal({
               Step 1: Initial explicit confirmation
             </p>
             {pendingConfirmationMeta.requiresReconfirmation ? (
-              <p className="flex items-center gap-1.5 text-stone-700">
+              <p className="flex items-center gap-2 text-stone-700">
                 <CheckCircle2
                   className={`h-4 w-4 ${pendingConfirmationMeta.userReconfirmed ? "text-emerald-600" : "text-stone-300"}`}
                   aria-hidden="true"
@@ -311,7 +325,7 @@ export function ConfirmationModal({
                 {pendingConfirmationMeta.reconfirmationThresholdInr})
               </p>
             ) : null}
-            <p className="flex items-center gap-1.5 text-stone-700">
+            <p className="flex items-center gap-2 text-stone-700">
               <CheckCircle2
                 className={`h-4 w-4 ${pendingConfirmationMeta.readyToPlace ? "text-emerald-600" : "text-stone-300"}`}
                 aria-hidden="true"
@@ -319,7 +333,7 @@ export function ConfirmationModal({
               Final step: Place order atomically
             </p>
             {pendingConfirmationMeta.statusMessage ? (
-              <p className="pt-1 font-medium text-emerald-800">
+              <p className="pt-1 font-semibold text-emerald-800">
                 {pendingConfirmationMeta.statusMessage}
               </p>
             ) : null}
@@ -331,12 +345,12 @@ export function ConfirmationModal({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-stone-200 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-stone-200 bg-stone-50/70 px-6 py-4">
           <button
             type="button"
             disabled={submitting}
             onClick={handleCancelAndClear}
-            className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+            className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
           >
             {expiredLocally ? "Close & Re-Preview" : "Cancel"}
           </button>
@@ -346,7 +360,7 @@ export function ConfirmationModal({
               type="button"
               disabled={submitting || isBlocked}
               onClick={() => void handleConfirmStep(false)}
-              className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+              className="btn-brand rounded-xl px-5 py-2 text-xs font-bold text-white transition disabled:opacity-50"
             >
               {submitting ? "Confirming..." : "Confirm Order"}
             </button>
@@ -357,7 +371,7 @@ export function ConfirmationModal({
               type="button"
               disabled={submitting || isBlocked}
               onClick={() => void handleConfirmStep(true)}
-              className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              className="rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50"
             >
               {submitting
                 ? "Reconfirming..."
@@ -370,7 +384,7 @@ export function ConfirmationModal({
               type="button"
               disabled={submitting}
               onClick={() => void handlePlaceOrder()}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
             >
               {submitting
                 ? "Placing Order..."

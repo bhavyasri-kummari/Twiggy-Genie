@@ -302,6 +302,7 @@ OrderStatus = Literal[
     "delivered",
     "cancelled",
 ]
+RefundStatus = Literal["not_applicable", "pending", "processed", "failed"]
 ConfirmationStatus = Literal[
     "pending",
     "confirmed",
@@ -405,6 +406,24 @@ class OrderItemResponse(BaseModel):
     line_subtotal: int
 
 
+class RefundSummary(BaseModel):
+    """Persisted refund details for a cancelled order."""
+
+    id: str
+    order_id: str
+    amount: int
+    currency: str = "INR"
+    status: Literal["pending", "processed", "failed"]
+    processor: str
+    reference_id: str
+    is_simulated: bool = True
+    reason: str | None = None
+    failure_reason: str | None = None
+    note: str
+    created_at: str
+    processed_at: str | None = None
+
+
 class OrderResponse(BaseModel):
     id: str
     status: OrderStatus
@@ -421,7 +440,8 @@ class OrderResponse(BaseModel):
     eta_minutes: int
     cancel_reason: str | None = None
     already_cancelled: bool = False
-    refund_status: Literal["not_applicable", "none_implemented"] = "not_applicable"
+    refund_status: RefundStatus = "not_applicable"
+    refund: RefundSummary | None = None
     created_at: str
     updated_at: str
 

@@ -323,12 +323,16 @@ def test_end_to_end_all_eight_tools_via_official_mcp_client(tmp_path: Path, capl
                         assert not cn.is_error
                         cn_data = _parse_tool_result(cn)
                         assert cn_data["status"] == "cancelled"
-                        assert cn_data["refund_status"] == "none_implemented"
+                        assert cn_data["refund_status"] == "processed"
+                        assert cn_data["refund"]["amount"] == cn_data["total"]
+                        assert cn_data["refund"]["is_simulated"] is True
                         assert cn_data["already_cancelled"] is False
 
                         cn2 = await session.call_tool("cancel_order", {"order_id": order_id})
                         assert not cn2.is_error
-                        assert _parse_tool_result(cn2)["already_cancelled"] is True
+                        cn2_data = _parse_tool_result(cn2)
+                        assert cn2_data["already_cancelled"] is True
+                        assert cn2_data["refund"]["reference_id"] == cn_data["refund"]["reference_id"]
 
                         return token, conf_id
 

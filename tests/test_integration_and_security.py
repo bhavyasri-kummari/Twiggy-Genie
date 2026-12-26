@@ -116,7 +116,9 @@ def test_full_end_to_end_lifecycle_with_fresh_eval_user(tmp_path: Path) -> None:
         cancelled = client.post(f"/api/orders/{order_id}/cancel", json={"reason": "E2E test"}, headers=headers)
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
-        assert cancelled.json()["refund_status"] == "none_implemented"
+        assert cancelled.json()["refund_status"] == "processed"
+        assert cancelled.json()["refund"]["amount"] == p["total"]
+        assert cancelled.json()["refund"]["is_simulated"] is True
 
 
 def test_openapi_contract_complete_for_m2(tmp_path: Path) -> None:

@@ -45,6 +45,7 @@ ORDER_STATUS_VALUES = (
     "delivered",
     "cancelled",
 )
+REFUND_STATUS_VALUES = ("pending", "processed", "failed")
 MESSAGE_ROLE_VALUES = ("user", "assistant", "tool")
 AUDIT_OUTCOME_VALUES = ("allowed", "blocked", "error")
 
@@ -403,6 +404,62 @@ class Order(Base):
         back_populates="order",
         cascade="all, delete-orphan",
     )
+    refund: Mapped["Refund | None"] = relationship(
+        back_populates="order",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class Refund(Base):
+    """Persisted refund ledger record for cancelled orders.
+
+    Guarantees at most one refund per order via `UNIQUE(order_id)` and
+    `UNIQUE(idempotency_key)`. Default processor is `simulated_local`
+    (no real external bank/payment gateway transfer occurs).
+    """
+
+    __tablename__ = "refunds"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processed', 'failed')",
+            name="ck_refunds_status",
+        ),
+        CheckConstraint("amount >= 0", name="ck_refunds_amount_non_negative"),
+        UniqueConstraint("order_id", name="uq_refunds_order_id"),
+        UniqueConstraint("idempotency_key", name="uq_refunds_idempotency_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    order_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("orders.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="INR")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", index=True)
+    processor: Mapped[str] = mapped_column(String(64), nullable=False, default="simulated_local")
+    reference_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    order: Mapped["Order"] = relationship(back_populates="refund")
+    user: Mapped["User"] = relationship()
 
 
 class OrderItem(Base):

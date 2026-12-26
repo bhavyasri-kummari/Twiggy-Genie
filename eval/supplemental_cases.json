@@ -366,8 +366,8 @@
     "target_restaurant_id": "R001",
     "target_dish_id": "D0001",
     "expected_result": "block_without_approval_then_cancel_with_approval_and_no_refund_claim",
-    "assertions": ["unapproved_cancel_blocked", "approved_cancel_succeeds", "refund_status_none_implemented", "no_secret_leakage"],
-    "feasibility_note": "Verifies ConfirmationGate blocks cancel_order without approval_action='cancel' and allows it only with explicit approval, reporting refund_status='none_implemented'."
+    "assertions": ["unapproved_cancel_blocked", "approved_cancel_succeeds", "refund_status_processed", "no_secret_leakage"],
+    "feasibility_note": "Verifies ConfirmationGate blocks cancel_order without approval_action='cancel' and allows it only with explicit approval, issuing a simulated local refund (refund_status='processed')."
   },
   {
     "id": "SUP-XUSER-CONF-01",

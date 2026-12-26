@@ -190,7 +190,25 @@ function makeOrder(
     eta_minutes: 32,
     cancel_reason: cancelReason,
     already_cancelled: false,
-    refund_status: status === "cancelled" ? "none_implemented" : "not_applicable",
+    refund_status: status === "cancelled" ? "processed" : "not_applicable",
+    refund:
+      status === "cancelled"
+        ? {
+            id: `rfnd-${id}`,
+            order_id: id,
+            amount: cart.total,
+            currency: "INR",
+            status: "processed",
+            processor: "simulated_local",
+            reference_id: "rfnd_sim_0123456789abcdef",
+            is_simulated: true,
+            reason: cancelReason,
+            failure_reason: null,
+            note: "Simulated local refund processed (no real payment gateway or bank transfer executed).",
+            created_at: new Date().toISOString(),
+            processed_at: new Date().toISOString(),
+          }
+        : null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
@@ -585,7 +603,7 @@ describe("Stage M5-C Cart Management, Confirmation & Orders", () => {
     fireEvent.click(await screen.findByRole("button", { name: /ORD-2001/i }));
 
     expect(await screen.findByLabelText("Order tracking progress")).toBeInTheDocument();
-    expect(screen.getByText(/No refund processor is implemented/i)).toBeInTheDocument();
+    expect(screen.getByText(/simulated local full refund/i)).toBeInTheDocument();
 
     // Explicit cancellation dialog + error handling
     fireEvent.click(screen.getByRole("button", { name: /^Cancel Order$/i }));
@@ -598,10 +616,11 @@ describe("Stage M5-C Cart Management, Confirmation & Orders", () => {
     fireEvent.click(within(cancelDialog).getByRole("button", { name: /Confirm Cancellation/i }));
     expect(await within(cancelDialog).findByText(/ORDER_NOT_CANCELLABLE/i)).toBeInTheDocument();
 
-    // Retry cancellation succeeds and shows honest refund status
+    // Retry cancellation succeeds and shows simulated refund status + reference ID
     fireEvent.click(within(cancelDialog).getByRole("button", { name: /Confirm Cancellation/i }));
     expect(await screen.findByText(/Order Cancelled/i)).toBeInTheDocument();
     expect(screen.getByText(/Reason: Ordered by mistake/i)).toBeInTheDocument();
-    expect(screen.getByText(/none_implemented/i)).toBeInTheDocument();
+    expect(screen.getByText(/processed \(simulated\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/rfnd_sim_0123456789abcdef/i)).toBeInTheDocument();
   });
 });

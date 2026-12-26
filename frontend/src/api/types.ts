@@ -292,6 +292,24 @@ export interface OrderItemResponse {
   line_subtotal: number;
 }
 
+export type RefundStatus = "not_applicable" | "pending" | "processed" | "failed";
+
+export interface RefundSummary {
+  id: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  status: "pending" | "processed" | "failed";
+  processor: string;
+  reference_id: string;
+  is_simulated: boolean;
+  reason: string | null;
+  failure_reason: string | null;
+  note: string;
+  created_at: string;
+  processed_at: string | null;
+}
+
 export interface OrderResponse {
   id: string;
   status: OrderStatus;
@@ -308,7 +326,8 @@ export interface OrderResponse {
   eta_minutes: number;
   cancel_reason: string | null;
   already_cancelled: boolean;
-  refund_status: "not_applicable" | "none_implemented";
+  refund_status: RefundStatus;
+  refund?: RefundSummary | null;
   created_at: string;
   updated_at: string;
 }

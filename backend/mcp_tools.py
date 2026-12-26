@@ -746,8 +746,9 @@ def register_mcp_tools(mcp_server: MCPServer, fastapi_app: FastAPI) -> None:
             "Cancel an eligible order owned by the authenticated user (placed/confirmed "
             "statuses only) using its exact case-sensitive order_id UUID returned by "
             "place_order or track_order (never a conf_* confirmation ID or restaurant name). "
-            "Repeated cancellation is idempotent. No refund system is implemented; responses "
-            "explicitly include refund_status='none_implemented'."
+            "Repeated cancellation is idempotent. Triggers the local simulated refund "
+            "processor and returns refund_status ('processed', 'pending', or 'failed') "
+            "along with refund details (is_simulated=true; no real bank transfer occurs)."
         ),
         annotations=ToolAnnotations(
             title="Cancel Order",

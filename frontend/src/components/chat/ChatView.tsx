@@ -2,14 +2,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   AlertTriangle,
   Bot,
-  MessageSquare,
+  Package,
   Send,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
   Store,
-  Package,
 } from "lucide-react";
 import { getConversation, listConversations, sendChat } from "../../api/chat";
 import { ApiError } from "../../api/client";
@@ -27,6 +26,14 @@ import { MessageBubble, type DisplayMessage } from "./MessageBubble";
 import { scrubDisplaySecrets } from "./sanitize";
 
 const CONV_PAGE_SIZE = 20;
+
+const STARTER_PROMPTS = [
+  "Find spicy veg restaurants under ₹300",
+  "Show me top-rated biryani spots",
+  "Recommend light Jain lunch options",
+  "Show my cart",
+  "Track my orders",
+] as const;
 
 function mapPersistedMessage(msg: ConversationMessageResponse): DisplayMessage {
   const content = msg.content ?? {};
@@ -110,12 +117,20 @@ export function ChatView({
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [cancelMessage, setCancelMessage] = useState("");
 
-  // Synchronous guards against duplicate submissions and stale conversation fetches.
   const sendingRef = useRef(false);
   const selectSeqRef = useRef(0);
   const convAbortRef = useRef<AbortController | null>(null);
   const activeConvRef = useRef<string | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
   activeConvRef.current = activeConversationId;
+
+  useEffect(() => {
+    if (messages.length > 0 || isSending) {
+      if (typeof endRef.current?.scrollIntoView === "function") {
+        endRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+      }
+    }
+  }, [messages.length, isSending]);
 
   const loadConversations = useCallback(
     async (signal?: AbortSignal) => {
@@ -176,7 +191,6 @@ export function ChatView({
     setBlockedCartRetryText(null);
     try {
       const detail = await getConversation(token, conversationId, controller.signal);
-      // Drop stale response if user switched conversations or started a new chat.
       if (seq !== selectSeqRef.current) return;
       setActiveConversationId(detail.id);
       setActiveTitle(detail.title);
@@ -215,7 +229,6 @@ export function ChatView({
     setBlockedCartRetryText(null);
     setLlmUnconfigured(false);
 
-    // Append optimistic user message (scrubbed of any secret-like strings).
     const optimisticId = `local-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const sentConvId = activeConvRef.current;
     const optimisticMsg: DisplayMessage = {
@@ -262,7 +275,6 @@ export function ChatView({
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      // Track whether a cart mutation was blocked so user can explicitly approve retrying.
       const cartBlocked = resp.tool_trace.some(
         (t) => t.name === "add_to_cart" && t.blocked_by_gate,
       );
@@ -270,7 +282,6 @@ export function ChatView({
         setBlockedCartRetryText(cleaned);
       }
 
-      // Sync CartContext after chat-driven cart mutations or order placement.
       const cartMutated = resp.tool_trace.some(
         (t) => t.name === "add_to_cart" && !t.is_error && !t.blocked_by_gate,
       );
@@ -288,7 +299,6 @@ export function ChatView({
         if (cartMutated) {
           await refreshCart();
         }
-        // Keep chat-issued confirmation ID strictly in CartContext's volatile memory slot.
         if (resp.confirmation_id && resp.pending_confirmation) {
           setConfirmationFromChat(resp.confirmation_id, resp.pending_confirmation, {
             firstStageCompleted: false,
@@ -312,7 +322,6 @@ export function ChatView({
 
       void loadConversations();
     } catch (err) {
-      // Remove optimistic message on send failure so retry doesn't duplicate visually.
       setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
       setInput(cleaned);
       if (err instanceof ApiError) {
@@ -371,32 +380,37 @@ export function ChatView({
         />
       </div>
 
-      <section className="flex flex-col rounded-2xl border border-stone-200 bg-white shadow-xs lg:col-span-8 lg:h-[calc(100vh-12rem)] xl:col-span-9">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-5 py-3.5">
-          <div className="min-w-0">
-            <h2 className="flex items-center gap-2 truncate text-base font-bold text-stone-900">
-              <Sparkles className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              {scrubDisplaySecrets(activeTitle)}
-            </h2>
-            <p className="text-[11px] text-stone-500">
-              Authenticated MCP chat · Tool outputs and merchant text are treated strictly as untrusted data.
-            </p>
+      <section className="surface-card flex flex-col overflow-hidden rounded-3xl lg:col-span-8 lg:h-[calc(100vh-11.5rem)] xl:col-span-9">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200/80 bg-gradient-to-r from-white via-orange-50/40 to-white px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="btn-brand flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white">
+              <Sparkles className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-extrabold text-stone-900">
+                {scrubDisplaySecrets(activeTitle)}
+              </h2>
+              <p className="text-[11px] font-medium text-stone-500">
+                Authenticated MCP chat · Tool outputs and merchant text are treated strictly as
+                untrusted data.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => setShowCancelDialog(true)}
             disabled={isSending}
-            className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
           >
             Cancel Order (Approval)
           </button>
         </header>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <div className="thin-scroll flex-1 space-y-4 overflow-y-auto bg-gradient-to-b from-stone-50/40 to-white px-5 py-5">
           {llmUnconfigured ? (
             <div
               role="status"
-              className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+              className="animate-fade-up space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-xs text-amber-950"
             >
               <p className="flex items-center gap-2 font-bold">
                 <AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden="true" />
@@ -404,7 +418,7 @@ export function ChatView({
               </p>
               <p>
                 The backend LLM provider is currently unconfigured (
-                <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px]">
+                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px]">
                   LLM_PROVIDER_NOT_CONFIGURED
                 </code>
                 ). You can continue browsing restaurants, managing your cart, and placing or
@@ -415,7 +429,7 @@ export function ChatView({
                   <button
                     type="button"
                     onClick={() => onNavigateTab("restaurants")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-semibold text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 font-semibold text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
                   >
                     <Store className="h-3.5 w-3.5" aria-hidden="true" />
                     Browse Restaurants
@@ -424,7 +438,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={openCartDrawer}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-semibold text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 font-semibold text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
                 >
                   <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
                   Open Cart
@@ -433,7 +447,7 @@ export function ChatView({
                   <button
                     type="button"
                     onClick={() => onNavigateTab("orders")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-semibold text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 font-semibold text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
                   >
                     <Package className="h-3.5 w-3.5" aria-hidden="true" />
                     View Orders
@@ -450,32 +464,56 @@ export function ChatView({
           {loadingConversation ? (
             <LoadingSpinner label="Loading conversation..." />
           ) : messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-dashed border-stone-200 bg-stone-50/70 p-8 text-center">
-              <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-                <MessageSquare className="h-5 w-5" aria-hidden="true" />
+            <div className="flex h-full flex-col items-center justify-center rounded-3xl border border-dashed border-stone-200 bg-gradient-to-br from-orange-50/50 via-white to-amber-50/40 p-8 text-center">
+              <div className="btn-brand mb-4 flex h-14 w-14 items-center justify-center rounded-3xl text-white">
+                <Sparkles className="h-7 w-7" aria-hidden="true" />
               </div>
-              <h3 className="text-sm font-bold text-stone-900">Ask Twiggy Genie</h3>
-              <p className="mt-1 max-w-md text-xs text-stone-600">
+              <h3 className="text-lg font-extrabold text-stone-900">Ask Twiggy Genie</h3>
+              <p className="mt-1.5 max-w-md text-sm leading-relaxed text-stone-600">
                 Search safe restaurants, inspect menus, preview orders, or track deliveries.
                 Recommendations never mutate your cart automatically, and placing or cancelling
                 orders always requires explicit approval.
               </p>
+
+              <div className="mt-6 flex max-w-xl flex-wrap justify-center gap-2">
+                {STARTER_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => setInput(prompt)}
+                    className="rounded-full border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 shadow-xs transition hover:-translate-y-0.5 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
-            messages.map((msg) => <MessageBubble key={msg.id} message={msg} />)
+            <>
+              {messages.map((msg) => (
+                <MessageBubble key={msg.id} message={msg} />
+              ))}
+              <div ref={endRef} />
+            </>
           )}
 
           {isSending ? (
-            <div className="flex items-center gap-2 text-xs text-stone-500">
-              <Bot className="h-4 w-4 animate-pulse text-brand-600" aria-hidden="true" />
-              <span>Genie is processing your turn over MCP...</span>
+            <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600 shadow-xs w-fit">
+              <Bot className="h-4 w-4 text-brand-600" aria-hidden="true" />
+              <span>Genie is processing your turn over MCP</span>
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-brand-500" />
+                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-brand-500" />
+                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-brand-500" />
+              </span>
             </div>
           ) : null}
         </div>
 
         {blockedCartRetryText ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-950">
-            <span className="inline-flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-5 py-3 text-xs text-amber-950">
+            <span className="inline-flex items-center gap-1.5 font-medium">
               <ShieldAlert className="h-4 w-4 text-amber-700" aria-hidden="true" />
               Cart addition required explicit user consent.
             </span>
@@ -488,7 +526,7 @@ export function ChatView({
                   cartConsent: true,
                 })
               }
-              className="rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+              className="rounded-xl bg-amber-700 px-3.5 py-1.5 font-bold text-white transition hover:bg-amber-800 disabled:opacity-50"
             >
               Approve &amp; Retry Cart Addition
             </button>
@@ -496,7 +534,7 @@ export function ChatView({
         ) : null}
 
         {showChatConfirmBar && pendingConfirmationMeta ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 bg-emerald-50 px-5 py-2.5 text-xs text-emerald-950">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 bg-emerald-50/90 px-5 py-3 text-xs text-emerald-950">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <ShieldCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />
               Pending order quote: <strong>INR {pendingConfirmationMeta.quotedTotal}</strong>
@@ -508,7 +546,7 @@ export function ChatView({
               <button
                 type="button"
                 onClick={openConfirmationModal}
-                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100"
+                className="rounded-xl border border-emerald-300 bg-white px-3 py-1.5 font-semibold text-emerald-900 hover:bg-emerald-100"
               >
                 Review in Modal
               </button>
@@ -522,7 +560,7 @@ export function ChatView({
                       approvalAction: "confirm",
                     })
                   }
-                  className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  className="rounded-xl bg-emerald-700 px-3.5 py-1.5 font-bold text-white transition hover:bg-emerald-800 disabled:opacity-50"
                 >
                   Confirm Order (Chat)
                 </button>
@@ -538,7 +576,7 @@ export function ChatView({
                       approvalAction: "reconfirm",
                     })
                   }
-                  className="rounded-lg bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                  className="rounded-xl bg-amber-600 px-3.5 py-1.5 font-bold text-white transition hover:bg-amber-700 disabled:opacity-50"
                 >
                   Reconfirm High-Value Order
                 </button>
@@ -547,17 +585,21 @@ export function ChatView({
           </div>
         ) : null}
 
-        <form onSubmit={handleSubmit} className="space-y-2 border-t border-stone-200 px-5 py-3.5">
-          <label className="inline-flex items-center gap-2 text-xs text-stone-700">
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-2.5 border-t border-stone-200/80 bg-white px-5 py-4"
+        >
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
             <input
               type="checkbox"
               checked={explicitCartConsent}
               onChange={(e) => setExplicitCartConsent(e.target.checked)}
               disabled={isSending}
+              className="h-4 w-4 rounded accent-brand-600"
             />
             Approve adding requested item(s) to cart for this message
           </label>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <input
               type="text"
               value={input}
@@ -566,12 +608,12 @@ export function ChatView({
               maxLength={2000}
               placeholder="Ask for restaurants, menus, cart actions, or order status..."
               aria-label="Chat message"
-              className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none disabled:bg-stone-50"
+              className="flex-1 rounded-2xl border border-stone-300 bg-stone-50/60 px-4 py-2.5 text-sm transition focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-100 disabled:bg-stone-100"
             />
             <button
               type="submit"
               disabled={isSending || !input.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50"
+              className="btn-brand inline-flex items-center gap-1.5 rounded-2xl px-5 py-2.5 text-sm font-bold text-white transition disabled:opacity-50"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
               {isSending ? "Sending..." : "Send"}
@@ -581,28 +623,33 @@ export function ChatView({
       </section>
 
       {showCancelDialog ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4 backdrop-blur-[1px]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-xs">
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Approve Order Cancellation via Chat"
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-2xl"
+            className="animate-pop-in w-full max-w-md space-y-4 rounded-3xl bg-white p-6 shadow-2xl"
           >
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              </span>
               <div>
-                <h3 className="text-base font-bold text-stone-900">
+                <h3 className="text-base font-extrabold text-stone-900">
                   Explicit Cancellation Approval
                 </h3>
-                <p className="mt-1 text-xs text-stone-600">
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
                   Approving sends a chat cancellation turn with{" "}
-                  <code className="font-mono">approval_action: &quot;cancel&quot;</code>. No refund
-                  processor is implemented.
+                  <code className="rounded bg-stone-100 px-1 py-0.5 font-mono">
+                    approval_action: &quot;cancel&quot;
+                  </code>
+                  . Eligible cancellations trigger a simulated local full refund (no real bank
+                  transfer).
                 </p>
               </div>
             </div>
             <label className="block text-xs">
-              <span className="mb-1 block font-medium text-stone-700">
+              <span className="mb-1.5 block font-semibold text-stone-700">
                 Cancellation instruction (include order ID if known)
               </span>
               <input
@@ -610,21 +657,21 @@ export function ChatView({
                 value={cancelMessage}
                 onChange={(e) => setCancelMessage(e.target.value)}
                 placeholder="Cancel order ORD-..."
-                className="w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
+                className="w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
               />
             </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowCancelDialog(false)}
-                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700"
+                className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
               >
                 Keep Order
               </button>
               <button
                 type="button"
                 onClick={handleCancelViaChat}
-                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700"
               >
                 Approve &amp; Cancel
               </button>

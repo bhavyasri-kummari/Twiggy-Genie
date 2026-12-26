@@ -285,7 +285,8 @@ def test_e2e_complete_14_step_authenticated_lifecycle_and_isolation(
         assert r_cx_ok.json()["tool_trace"][0]["is_error"] is False
         cancelled_order = client.get(f"/api/orders/{order_id}", headers=_headers(alice_tok)).json()
         assert cancelled_order["status"] == "cancelled"
-        assert cancelled_order["refund_status"] == "none_implemented"
+        assert cancelled_order["refund_status"] == "processed"
+        assert cancelled_order["refund"]["is_simulated"] is True
 
         # Workflow 13: Retrieve multi-turn conversation history & verify zero secret/conf_id persistence.
         lst_a = client.get("/api/conversations", headers=_headers(alice_tok)).json()
