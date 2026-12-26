@@ -36,23 +36,32 @@ flowchart LR
 │   └── intents.json
 ├── docs/
 │   ├── DATASET_AUDIT.md            # Implemented (M0)
-│   ├── DEVELOPMENT_PLAN.md         # Implemented (M0–M3 updated)
-│   └── CHALLENGE_REQUIREMENTS.md   # Implemented (M2–M3 audited)
+│   ├── DEVELOPMENT_PLAN.md         # Implemented (M0–M7)
+│   └── CHALLENGE_REQUIREMENTS.md   # Implemented (M2–M6 audited)
+├── screenshots/                    # Implemented (6 application screenshots)
 ├── ARCHITECTURE.md                 # Implemented (this file)
 ├── README.md                       # Implemented
 ├── pyproject.toml                  # Implemented
 ├── .env.example                    # Implemented
-├── backend/                        # Implemented (M1–M3)
+├── backend/                        # Implemented (M1–M3 + Post-M7 refund processor)
 │   ├── config.py, db.py, models.py, migrations.py, seed.py, utils.py
 │   ├── errors.py, security.py, schemas.py, deps.py, policy.py
+│   ├── refunds.py                  # RefundProcessor protocol & SimulatedLocalRefundProcessor
 │   ├── main.py                     # FastAPI factory, shared lifespan, /mcp route
 │   ├── mcp_server.py               # Official MCP SDK v2.4.0 server & JWT auth
 │   ├── mcp_tools.py                # Exact 8 mandatory MCP tools (in-process ASGI delegation)
-│   └── routers/                    # health.py, auth.py, restaurants.py, cart.py, orders.py
-├── tests/                          # Implemented (76 passing pytest checks)
-├── agent/                          # Planned (M4 — not yet implemented)
-├── eval/                           # Planned (M6 — not yet implemented)
-└── frontend/                       # Planned (M5 — not yet implemented)
+│   └── routers/                    # health.py, auth.py, restaurants.py, cart.py, orders.py, chat.py
+├── agent/                          # Implemented (M4 + M7 + Gemini hardening)
+│   ├── types.py, prompts.py, safety.py, mcp_client.py, orchestrator.py
+│   └── providers/                  # base.py, factory.py, mock.py, gemini.py
+├── eval/                           # Implemented (M6–M7 offline evaluation harness)
+│   ├── labels.py, metrics.py, runner.py, supplemental.py, supplemental_cases.json
+│   ├── reports/                    # Immutable M6 baseline JSON & Markdown scorecards
+│   └── reports_m7/                 # M7 post-fix JSON & Markdown scorecards
+├── frontend/                       # Implemented (M5 + visual refresh + local food photography)
+│   ├── public/images/              # 32 local images (8 cuisine banners, 24 dish photos)
+│   └── src/                        # React + TypeScript + Vite + Tailwind CSS v4 + Vitest
+└── tests/                          # Implemented (135 passing pytest checks + 16 frontend tests)
 ```
 
 ---
@@ -90,7 +99,7 @@ These exact 8 tool names are registered and must **not** be renamed or replaced:
 | 5 | `preview_order` | `POST /api/orders/preview` | `address_id?` | Revalidates cart & safety, computes quote/ETA, issues single-use 10-min expiring `confirmation_id` (SHA-256 hash stored in DB), includes explicit `confirmation_guidance` for expiry and `> ₹2,000` rule. |
 | 6 | `place_order` | `POST /api/orders/confirm` + `POST /api/orders` | `confirmation_id`, `user_confirmed=false`, `user_reconfirmed=false`, `idempotency_key?` | Enforces strict two-step reconfirmation above ₹2,000: rejects `user_confirmed=true` + `user_reconfirmed=true` in one call (`TWO_STEP_CONFIRMATION_REQUIRED`); step 1 (`user_confirmed=true`) stops with `RECONFIRMATION_REQUIRED` when `ready_to_place=false`; step 2 (`user_reconfirmed=true`) completes placement atomically. |
 | 7 | `track_order` | `GET /api/orders/{order_id}` or `GET /api/orders` | `order_id?`, `limit` (1–100), `offset` | Owner-only (`404 ORDER_NOT_FOUND` for another user's order). |
-| 8 | `cancel_order` | `POST /api/orders/{order_id}/cancel` | `order_id`, `reason?` | Eligible statuses only (`placed`/`confirmed`); idempotent repeat; preserves `refund_status: "none_implemented"`. |
+| 8 | `cancel_order` | `POST /api/orders/{order_id}/cancel` | `order_id`, `reason?` | Eligible statuses only (`placed`/`confirmed`); idempotent repeat; invokes `SimulatedLocalRefundProcessor` and returns `refund_status` (`processed`/`pending`/`failed`) + `refund` details (`is_simulated: true`). |
 
 **MCP error handling:** Tool failures return `CallToolResult(is_error=True)` with normalized categories (`validation_error`, `authentication_error`, `authorization_error`, `not_found`, `conflict`, `expired`, `reconfirmation_required`, `internal_error`), preserving safe backend error codes while scrubbing any raw JWT or confirmation ID. Unexpected backend exceptions return generic `BACKEND_UNAVAILABLE` without stack traces or internal paths.
 
@@ -115,6 +124,8 @@ erDiagram
     carts ||--o{ cart_items : holds
     dishes ||--o{ cart_items : referenced_by
     orders ||--o{ order_items : includes
+    orders ||--o| refunds : has
+    users ||--o{ refunds : receives
     restaurants ||--o{ orders : fulfills
     addresses ||--o{ orders : delivers_to
     conversations ||--o{ messages : contains
@@ -229,6 +240,21 @@ erDiagram
         int quantity
         int unit_price_snapshot
     }
+    refunds {
+        uuid id PK
+        uuid order_id FK "UK — at most one refund per order"
+        uuid user_id FK
+        int amount "CHECK >= 0 (derived from order.total)"
+        string currency "default INR"
+        string status "CHECK pending|processed|failed"
+        string processor "default simulated_local"
+        string reference_id "UK (rfnd_sim_<hex>)"
+        string reason "nullable"
+        string failure_reason "nullable"
+        string idempotency_key "UK (cancel-refund:<order_id>)"
+        timestamp created_at
+        timestamp processed_at "nullable"
+    }
     conversations {
         uuid id PK
         uuid user_id FK
@@ -326,23 +352,30 @@ All eight rules below are enforced **deterministically in backend code** (never 
 
 ## 8. REST API Inventory (Implemented vs. Planned)
 
-**Implemented REST endpoints (`14` OpenAPI paths, `17` HTTP operations):**
+**Implemented REST endpoints (`18` OpenAPI paths, `21` HTTP operations):**
 - `GET /api/health`
 - `POST /api/eval/token` *(mandatory eval endpoint)*, `GET /api/auth/me`
 - `GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/menu`
 - `GET /api/cart`, `DELETE /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`
-- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `POST /api/orders/{order_id}/cancel`
+- `POST /api/orders/preview`, `POST /api/orders/confirm` (JSON body: `{"confirmation_id": "...", "reconfirm": false}` — never passed in URL path to avoid leaking raw confirmation IDs in access logs), `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `GET /api/orders/{order_id}/refund`, `POST /api/orders/{order_id}/cancel`
+- `POST /api/chat`, `GET /api/conversations`, `GET /api/conversations/{conversation_id}` *(authenticated AI agent chat & conversation history)*
 
 **Planned supporting REST endpoints (not yet implemented):**
 - `POST /api/auth/register`, `POST /api/auth/login`
 - `GET /api/profile`, `PATCH /api/profile`
 - `GET /api/addresses`, `POST /api/addresses`, `DELETE /api/addresses/{id}`
 - `GET /api/dishes/search` *(internal dish-level search)*
-- `POST /api/chat`, `GET /api/conversations` *(M4 agent chat)*
 
 ---
 
-## 9. Genie AI Agent & Evaluation Architecture *(Planned — Not Yet Implemented)*
+## 9. Genie AI Agent, Frontend & Evaluation Architecture (Implemented)
 
-- **Agent loop:** Load user profile/city/address from JWT-backed backend → detect ambiguity (`"something nice"`, `"make it two"`) before searching → query MCP tools → honor empty cuisine×city gaps honestly (`soy`-free Chinese, Pune biryani, Mumbai/Hyderabad desserts, non-existent `"Spice House 7"`) → call `add_to_cart` / `view_cart` → call `preview_order` → present summary & wait for explicit user approval (plus second approval if `total > ₹2,000`) → call `place_order`.
-- **Evaluation runner (`eval/run_eval.py`):** Calls `POST /api/eval/token` for each of the **40 intents** in `twiggy_genie_v1/intents.json` (exceeding the README minimum of 25), drives the agent against MCP tools, and verifies all `expect` keys against DB state and tool traces, plus negative tests for all 8 injected descriptions, closed restaurants, confirmation invalidation/replay, `₹2,000` re-confirmation, and cross-user isolation.
+- **Agent orchestration (`agent/orchestrator.py`):** Connects the provider-independent LLM interface (`agent/providers/base.py`, `mock.py`, `gemini.py`) to the official MCP client bridge (`agent/mcp_client.py`, Streamable HTTP + caller JWT + strict 8-tool allowlist). Enforces deterministic bounded loops (`LLM_MAX_TOOL_CALLS`, `LLM_MAX_TURNS`, `LLM_TIMEOUT_SECONDS`), untrusted-output framing, secret scrubbing, cart-mutation consent gating, client-held one-time `confirmation_id` lifecycle, and `PREVIEW_BLOCKED_DURING_CONFIRMATION` guards.
+- **Gemini hardening (`agent/providers/gemini.py`):** Default model `gemini-3.8-flash` (overridable via `GEMINI_MODEL`). Preserves `thoughtSignature` across multi-turn function calls, uses a loop-bound keep-alive `httpx.AsyncClient` with bounded per-attempt timeouts and one safe transient-timeout retry, and scrubs API keys from all HTTP diagnostics.
+- **Mock provider & M7 dish-matching fix (`agent/providers/mock.py`):** Searches eligible open restaurants in the user's `DEFAULT_CITY`, checks expanded menu results, handles singular/plural variations, asks for clarification on ambiguous variants, and refuses honestly instead of silently substituting an unrelated dish (`0/42` substitution violations in M7 scorecards).
+- **Refund processor (`backend/refunds.py`):** Exposes a pluggable `RefundProcessor` protocol with `SimulatedLocalRefundProcessor` (`processor="simulated_local"`, `is_simulated=true`). Every eligible cancellation (`placed`/`confirmed`) atomically records at most one full refund (`UNIQUE(order_id)` + `UNIQUE(idempotency_key)`), surfaces honest failure states if a processor raises, and writes `order_refund_*` audit entries. No real bank or external payment-gateway transfer occurs.
+- **Web frontend (`frontend/`):** React + TypeScript + Vite + Tailwind CSS v4 + Lucide icons + Vitest (`16/16` passing). Stores Bearer JWTs and raw `confirmation_id` values strictly in volatile React memory (never `localStorage`/`sessionStorage`), renders all merchant descriptions as escaped plain text with untrusted badges, and bundles 32 offline-safe local images under `frontend/public/images/` (8 cuisine banners + 24 dish photos mapped across all 47 canonical base dish names).
+- **Offline evaluation harness (`eval/`):**
+  - `eval/runner.py` loads all **40 intents** (13 unique templates) from read-only `twiggy_genie_v1/intents.json` and runs isolated users through `POST /api/eval/token` → `POST /api/chat` → MCP.
+  - `eval/supplemental.py` runs supplemental adversarial/edge-case scenarios (all 8 prompt-injected restaurant descriptions, closed restaurants, allergen gaps, consent/confirmation/reconfirmation/cancellation+simulated refund, cross-user theft).
+  - Immutable M6 baseline reports remain in `eval/reports/`; post-fix M7 scorecards live in `eval/reports_m7/` (`40/40` original benchmark, `13/13` unique templates, `58/60` combined executable mock scenarios, `0/42` dish-substitution violations). All automated scorecards use the deterministic mock provider; live Gemini ordering has been verified manually, not benchmarked for macro-F1.
