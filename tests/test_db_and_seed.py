@@ -11,7 +11,7 @@ from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.config import Settings, parse_delivery_fee_tiers
-from backend.db import create_db_engine, create_session_factory, init_db
+from backend.db import create_db_engine, create_session_factory, init_db, normalize_database_url
 from backend.models import (
     Address,
     AuditLog,
@@ -313,3 +313,38 @@ def test_config_and_foundation_helpers() -> None:
     strict_settings = Settings(enforce_open_hours=True)
     assert is_restaurant_open(True, "18:00-02:00", time(12, 0), strict_settings) is False
     assert is_restaurant_open(True, "18:00-02:00", time(1, 0), strict_settings) is True
+
+
+def test_normalize_database_url() -> None:
+    assert (
+        normalize_database_url("postgres://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert (
+        normalize_database_url("postgresql://user:pass@host:5432/db?sslmode=require")
+        == "postgresql+psycopg://user:pass@host:5432/db?sslmode=require"
+    )
+    assert (
+        normalize_database_url("postgresql+psycopg://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert normalize_database_url("sqlite:///./local.db") == "sqlite:///./local.db"
+    assert normalize_database_url("sqlite:///:memory:") == "sqlite:///:memory:"
+
+
+def test_create_db_engine_passes_normalized_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[str] = []
+
+    def _fake_create_engine(url: str, **_kwargs):
+        captured.append(url)
+        return object()
+
+    monkeypatch.setattr("backend.db.create_engine", _fake_create_engine)
+    create_db_engine("postgres://user:pass@host:5432/db")
+    create_db_engine("postgresql://user:pass@host:5432/db")
+    create_db_engine("postgresql+psycopg://user:pass@host:5432/db")
+    assert captured == [
+        "postgresql+psycopg://user:pass@host:5432/db",
+        "postgresql+psycopg://user:pass@host:5432/db",
+        "postgresql+psycopg://user:pass@host:5432/db",
+    ]

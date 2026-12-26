@@ -19,12 +19,23 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
     cursor.close()
 
 
+def normalize_database_url(database_url: str) -> str:
+    """Ensure Render/standard PostgreSQL URLs use the installed psycopg v3 driver."""
+    url = database_url.strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def create_db_engine(database_url: str, echo: bool = False) -> Engine:
     """Create a SQLAlchemy engine compatible with both SQLite and PostgreSQL."""
-    is_sqlite = database_url.startswith("sqlite")
+    normalized_url = normalize_database_url(database_url)
+    is_sqlite = normalized_url.startswith("sqlite")
     connect_args: dict[str, Any] = {"check_same_thread": False, "timeout": 15} if is_sqlite else {}
     engine = create_engine(
-        database_url,
+        normalized_url,
         echo=echo,
         future=True,
         pool_pre_ping=not is_sqlite,
